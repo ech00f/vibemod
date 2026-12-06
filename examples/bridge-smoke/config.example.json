@@ -1,0 +1,11 @@
+{
+  "enabled": false,
+  "environment": "dev",
+  "project_id": "bridge-smoke",
+  "target_id": "local-srcds",
+  "task_id": "bridge-smoke-task",
+  "run_id": "manual-smoke-001",
+  "instance_generation": "replace-for-each-process-or-map-generation",
+  "source_revision": "replace-with-deployed-source-sha",
+  "authorized_dev_steamids": []
+}
