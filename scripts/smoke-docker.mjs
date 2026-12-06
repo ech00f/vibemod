@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const image = 'vibemod-control:integration';
+const image = process.env.VIBEMOD_SMOKE_IMAGE || 'vibemod-control:integration';
 const name = `vibemod-integration-smoke-${randomUUID().slice(0, 8)}`;
 const volume = `${name}-data`;
 const label = 'vibemod.verification=control-integration';
-const origin = 'http://127.0.0.1:4310';
+const listener = createServer();
+listener.listen(0, '127.0.0.1');
+await once(listener, 'listening');
+const port = listener.address().port;
+await new Promise((done, reject) => listener.close(error => error ? reject(error) : done()));
+const origin = `http://127.0.0.1:${port}`;
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024 }).trim();
 let cookie = '';
 let created = false;
@@ -38,9 +45,14 @@ try {
     '--read-only', '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges:true', '--pids-limit', '128', '--memory', '512m', '--cpus', '1',
     '--mount', `type=volume,source=${volume},target=/app/.vibemod`,
-    '--publish', '127.0.0.1:4310:4310', image);
+    '--env', `PORT=${port}`, '--publish', `127.0.0.1:${port}:${port}`, image);
   created = true;
   docker('start', name);
+  const bindings = JSON.parse(docker('inspect', '--format', '{{json .NetworkSettings.Ports}}', name));
+  const binding = bindings[`${port}/tcp`]?.[0];
+  assert.equal(binding?.HostIp, '127.0.0.1');
+  assert.equal(binding.HostPort, String(port));
+  console.log(JSON.stringify({ image, imageId: docker('inspect', '--format', '{{.Image}}', name), name, volume, origin }));
   await ready();
   const nodeVersion = docker('exec', name, 'node', '--version');
   assert.match(nodeVersion, /^v24\./);

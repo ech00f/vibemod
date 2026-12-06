@@ -10,11 +10,11 @@
     "build": "pnpm -r run build",
     "start": "pnpm --filter @vibemod/control start",
     "test": "pnpm --filter @vibemod/runtime... run build && pnpm -r --if-present run test",
-    "test:smoke": "pnpm build && node scripts/smoke-control.mjs",
+    "test:smoke": "pnpm build && node scripts/smoke-control.mjs && node scripts/smoke-foundations.mjs",
     "test:browser": "pnpm build && node scripts/smoke-pagination.mjs",
     "test:docker": "docker build --target control -t vibemod-control:integration . && node scripts/smoke-docker.mjs",
     "typecheck": "pnpm --filter @vibemod/runtime... run build && pnpm -r --if-present run typecheck",
-    "doctor": "pnpm --silent --filter @vibemod/runtime run doctor"
+    "doctor": "node --import tsx packages/runtime/src/doctor.ts"
   },
   "devDependencies": { "@types/node": "26.6.11", "tsx": "4.23.15", "typescript": "5.9.3" }
 }

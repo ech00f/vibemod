@@ -26,6 +26,8 @@ COPY --from=build --chown=node:node /app/apps/control/dist ./apps/control/dist
 COPY --from=build --chown=node:node /app/apps/web/dist ./apps/web/dist
 COPY --from=build --chown=node:node /app/packages/contracts/dist ./packages/contracts/dist
 COPY --from=build --chown=node:node /app/packages/runtime/dist ./packages/runtime/dist
+COPY --from=build --chown=node:node /app/packages/jobs/dist ./packages/jobs/dist
+COPY --from=build --chown=node:node /app/packages/evidence/dist ./packages/evidence/dist
 RUN mkdir -p /app/.vibemod && chown node:node /app/.vibemod
 USER node
 EXPOSE 4310
