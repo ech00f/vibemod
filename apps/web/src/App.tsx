@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { api, errorText, isAbort } from "./api.ts";
-import { useMutationSignal, useResource } from "./hooks.ts";
+import { api, ApiError, errorText, isAbort } from "./api.ts";
+import { useMutationSignal, usePagedResource, useResource } from "./hooks.ts";
+import { firstPage, mergeItems, PAGE_SIZE } from "./pagination.ts";
 import {
   criteriaError,
   formatDate,
@@ -319,35 +320,45 @@ function initialSelection(name: string): string {
 }
 
 export function App() {
-  const boot = useResource<{ projects: Project[] }>(
+  const [projectId, setProjectId] = useState(() => initialSelection("project"));
+  const [taskId, setTaskId] = useState(() => initialSelection("task"));
+  const boot = usePagedResource<Project>(
     "session",
     async (signal) => {
       await api("/session", { signal });
-      return api("/projects", { signal });
+      const { projects } = await api<{ projects: Project[] }>(`/projects?limit=${PAGE_SIZE}`, { signal });
+      const selected = projectId && !projects.some(project => project.id === projectId)
+        ? (await api<{ project: Project }>(`/projects/${encodeURIComponent(projectId)}`, { signal })).project
+        : undefined;
+      return firstPage(projects, selected);
     },
+    async (cursor, signal) => (await api<{ projects: Project[] }>(`/projects?limit=${PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}`, { signal })).projects,
   );
-  const [projectId, setProjectId] = useState(() => initialSelection("project"));
-  const [taskId, setTaskId] = useState(() => initialSelection("task"));
   const [modal, setModal] = useState<"project" | "task" | "runtime" | null>(
     null,
   );
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("active");
-  const projects = boot.data?.projects ?? [];
-  const activeProjectId = projects.some((project) => project.id === projectId)
-    ? projectId
-    : projects[0]?.id || "";
+  const projects = boot.data?.items ?? [];
+  const activeProjectId = projectId || projects[0]?.id || "";
   const selectedProject = projects.find(
     (project) => project.id === activeProjectId,
   );
-  const tasks = useResource<{ tasks: Task[] }>(
-    boot.data && activeProjectId ? `tasks:${activeProjectId}` : null,
-    (signal) =>
-      api(`/tasks?project_id=${encodeURIComponent(activeProjectId)}`, {
-        signal,
-      }),
+  const tasks = usePagedResource<Task>(
+    boot.data && selectedProject ? `tasks:${activeProjectId}` : null,
+    async (signal) => {
+      const { tasks } = await api<{ tasks: Task[] }>(`/tasks?project_id=${encodeURIComponent(activeProjectId)}&limit=${PAGE_SIZE}`, { signal });
+      let selected: Task | undefined;
+      if (taskId && !tasks.some(task => task.id === taskId)) {
+        try { selected = (await api<{ task: Task }>(`/tasks/${encodeURIComponent(taskId)}`, { signal })).task; }
+        catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
+      }
+      return firstPage(tasks, selected?.project_id === activeProjectId ? selected : undefined);
+    },
+    async (cursor, signal) => (await api<{ tasks: Task[] }>(`/tasks?project_id=${encodeURIComponent(activeProjectId)}&limit=${PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}`, { signal })).tasks,
   );
   useEffect(() => {
+    if (!boot.data || boot.error) return;
     const params = new URLSearchParams();
     if (activeProjectId) params.set("project", activeProjectId);
     if (taskId) params.set("task", taskId);
@@ -356,14 +367,14 @@ export function App() {
       "",
       `${window.location.pathname}${params.size ? `?${params}` : ""}`,
     );
-  }, [activeProjectId, taskId]);
+  }, [activeProjectId, taskId, boot.data, boot.error]);
   function selectProject(id: string) {
     setProjectId(id);
     setTaskId("");
     setSearch("");
     setFilter("active");
   }
-  const allTasks = tasks.data?.tasks ?? [];
+  const allTasks = tasks.data?.items ?? [];
   const visibleTasks = allTasks.filter(
     (task) =>
       (filter === "all" ||
@@ -405,6 +416,7 @@ export function App() {
         </div>
         <button
           className="button runtime-button"
+          aria-label="Диагностика runtime"
           onClick={() => setModal("runtime")}
           disabled={!boot.data}
         >
@@ -454,11 +466,17 @@ export function App() {
                 {selectedProject.description}
               </p>
             )}
+            {boot.moreError && <Notice retry={boot.loadMore}>{boot.moreError}</Notice>}
+            {boot.data?.hasMore && (
+              <button className="button text-button" onClick={() => void boot.loadMore()} disabled={boot.loading || boot.moreLoading}>
+                {boot.moreLoading ? "Загружаем проекты…" : "Ещё проекты"}
+              </button>
+            )}
           </div>
           <div className="task-list-heading">
             <div>
               <h1>
-                Задачи <span className="count">{allTasks.length}</span>
+                Задачи <span className="count">{allTasks.length}{tasks.data?.hasMore ? "+" : ""}</span>
               </h1>
               <p>От идеи к проверенному результату</p>
             </div>
@@ -560,6 +578,15 @@ export function App() {
                 </div>
               </button>
             ))}
+            {tasks.moreError && <Notice retry={tasks.loadMore}>{tasks.moreError}</Notice>}
+            {tasks.data?.hasMore && (
+              <>
+                <p className="sidebar-hint">Поиск и счётчики охватывают загруженные задачи.</p>
+                <button className="button secondary" onClick={() => void tasks.loadMore()} disabled={tasks.loading || tasks.moreLoading}>
+                  {tasks.moreLoading ? "Загружаем задачи…" : "Ещё задачи"}
+                </button>
+              </>
+            )}
           </div>
           <div className="sidebar-footer">
             <span className="local-indicator" />
@@ -685,7 +712,7 @@ export function App() {
         <ProjectForm
           onClose={() => setModal(null)}
           onCreated={(project) => {
-            boot.update((data) => ({ projects: [...data.projects, project] }));
+            boot.update((data) => ({ ...data, items: mergeItems(data.items, [project]) }));
             setProjectId(project.id);
             setTaskId("");
             setSearch("");

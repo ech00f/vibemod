@@ -29,7 +29,9 @@ Root scripts: `dev`, `build`, `start`, `test`, `typecheck`, `doctor`. Node 24 о
 
 `Project`: `{id,name,description,created_at,updated_at}`.
 
-`GET /api/projects` → `{projects:Project[]}`.
+`GET /api/projects` → `{projects:Project[]}`; `limit<=100` и exclusive UUID `cursor`.
+
+`GET /api/projects/:id` → `{project:Project}` (additive integration extension). Позволяет восстановить выбранный в URL проект вне первой страницы одним bounded lookup; неизвестный ID →404. Session/Host/Origin guards те же.
 
 `POST /api/projects` с `{name,description?}` → 201 `{project:Project}`.
 

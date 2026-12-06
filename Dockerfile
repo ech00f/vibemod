@@ -29,4 +29,4 @@ COPY --from=build --chown=node:node /app/packages/runtime/dist ./packages/runtim
 RUN mkdir -p /app/.vibemod && chown node:node /app/.vibemod
 USER node
 EXPOSE 4310
-CMD ["node", "apps/control/dist/index.js"]
+CMD ["node", "apps/control/dist/main.js"]

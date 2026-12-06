@@ -71,6 +71,7 @@ export class TaskStore {
     this.db.prepare('INSERT INTO projects (id, data) VALUES (?, ?)').run(project.id, JSON.stringify(project));
     return project;
   }
+  getProject(id: string): Project { return decode<Project>(this.db.prepare('SELECT data FROM projects WHERE id = ?').get(parseUuid(id))); }
   listProjects(options: ListOptions = {}): Project[] {
     const cursor = options.cursor === undefined ? '' : parseUuid(options.cursor, 'cursor');
     return this.db.prepare('SELECT data FROM projects WHERE id > ? ORDER BY id LIMIT ?')

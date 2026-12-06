@@ -31,7 +31,7 @@ Package scripts:
 pnpm --filter @vibemod/runtime build
 pnpm --filter @vibemod/runtime typecheck
 pnpm --filter @vibemod/runtime test
-pnpm --silent --filter @vibemod/runtime doctor
+pnpm --silent --filter @vibemod/runtime run doctor
 node packages/runtime/dist/doctor.js
 ```
 
@@ -103,6 +103,6 @@ node --import ./packages/runtime/.validation/node_modules/tsx/dist/loader.mjs pa
 
 Добавлены multi-stage `Dockerfile`, `compose.yaml`, `.dockerignore`. Build использует Node24 bookworm slim, workspace frozen-lockfile pnpm build и отдельную production dependency stage; runtime содержит проверку импорта builtin `node:sqlite`, пользователя `node`, read-only rootfs, persistent volume `/app/.vibemod`, bounded tmpfs, dropped capabilities, no-new-privileges и CPU/RAM/pids caps. Публикация только `127.0.0.1:4310:4310`. Docker socket, host Steam, display/GPU devices и game binaries не включены. Game service в этом control-only срезе отсутствует.
 
-Ожидаемый control entry: `apps/control/dist/index.js`; production web assets: `apps/web/dist`; env `HOST=0.0.0.0`, `PORT=4310`, `VIBEMOD_DATA_DIR=/app/.vibemod`. Эти integration assumptions необходимо сопоставить с фактическим scaffold. Root script должен собрать contracts до runtime/control и web до запуска production server. После integration нужны root install/build/typecheck/tests, настоящий Docker build, HTTP/SQLite restart smoke на isolated volume и browser smoke. Node24 base image tag не выдаётся за измеренный digest: digest/runtime identity появятся только после реального build.
+Первоначально предполагался control entry `apps/control/dist/index.js`; интеграция установила, что это library export, и исправила Docker CMD на `apps/control/dist/main.js`. Production web assets: `apps/web/dist`; env `HOST=0.0.0.0`, `PORT=4310`, `VIBEMOD_DATA_DIR=/app/.vibemod`. Root script собирает contracts до runtime/control и web до запуска production server. Результаты actual shared-contract build, Node24 Docker/HTTP/SQLite restart и browser smoke после интеграции находятся в [integrated verification](2026-12-06-integration.md); отметки `not run` выше относятся к исходной изолированной runtime worktree.
 
 Внешние blockers: native Linux client install/launch metadata не подтверждены, SRCDS files отсутствуют, graphics context/capture ещё не испытаны, actual shared scaffold/build ещё не интегрирован. Наличие доступного Docker, GPU/display markers и Steam manifests не закрывает эти пункты.

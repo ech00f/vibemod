@@ -18,18 +18,11 @@ export interface ControlServerOptions {
   diagnosticsCacheMs?: number;
 }
 export async function loadRuntimeDiagnostics(): Promise<RuntimeDiagnostics> {
-  const specifier = '@vibemod/runtime';
-  let runtime: { collect_diagnostics: () => Promise<RuntimeDiagnostics> };
-  try { runtime = await import(specifier) as typeof runtime; }
+  let runtime: typeof import('@vibemod/runtime');
+  try { runtime = await import('@vibemod/runtime'); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ERR_MODULE_NOT_FOUND') throw error;
-    // The runtime workspace is integrated independently and may not yet be linked to control.
-    const workspaceModule = new URL('../../../packages/runtime/dist/index.js', import.meta.url);
-    try { runtime = await import(workspaceModule.href) as typeof runtime; }
-    catch (loadError) {
-      if ((loadError as NodeJS.ErrnoException).code === 'ERR_MODULE_NOT_FOUND') throw new StoreError(503, 'RUNTIME_UNAVAILABLE', 'Runtime diagnostics module is not installed or built');
-      throw loadError;
-    }
+    if ((error as NodeJS.ErrnoException).code === 'ERR_MODULE_NOT_FOUND') throw new StoreError(503, 'RUNTIME_UNAVAILABLE', 'Runtime diagnostics module is not installed or built');
+    throw error;
   }
   return runtime.collect_diagnostics();
 }
@@ -90,6 +83,7 @@ export async function createControlServer(options: ControlServerOptions = {}) {
     return { projects: store.listProjects({ limit: parseLimit(query.limit), ...(query.cursor === undefined ? {} : { cursor: parseUuid(query.cursor, 'cursor') }) }) };
   });
   app.post('/api/projects', async (request, reply) => reply.code(201).send({ project: store.createProject(request.body) }));
+  app.get<{ Params: { id: string } }>('/api/projects/:id', async request => ({ project: store.getProject(parseUuid(request.params.id)) }));
   app.get('/api/tasks', async request => {
     const query = parseQuery(request.query, ['project_id', 'limit', 'cursor']);
     return { tasks: store.listTasks(parseUuid(query.project_id, 'project_id'), { limit: parseLimit(query.limit), ...(query.cursor === undefined ? {} : { cursor: parseUuid(query.cursor, 'cursor') }) }) };

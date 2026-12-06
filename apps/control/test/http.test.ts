@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { createControlServer } from '../src/server.js';
+import { collect_diagnostics } from '@vibemod/runtime';
 import type { ControlServerOptions } from '../src/server.js';
 import type { Project, RuntimeDiagnostics, Task } from '@vibemod/contracts';
 import { temporaryDirectory } from './helpers.js';
@@ -91,6 +92,50 @@ test('dev Origin is explicit; diagnostics cache coalesces and retries after fail
     const responses = await Promise.all(Array.from({ length: 3 }, () => app.inject({ url: '/api/runtime/diagnostics', headers })));
     assert.ok(responses.every(response => response.statusCode === 200));
     assert.deepEqual(responses[0]!.json(), report); assert.equal(count, 2);
+  } finally { await app.close(); }
+});
+
+test('direct project lookup restores selections beyond the first bounded page and validates IDs', { timeout: 10000 }, async () => {
+  const { app, headers } = await fixture();
+  try {
+    const projects: Project[] = [];
+    for (let index = 0; index < 101; index++) {
+      const response = await app.inject({ method: 'POST', url: '/api/projects', headers, payload: { name: `Project ${index}` } });
+      projects.push(response.json<{ project: Project }>().project);
+    }
+    projects.sort((a, b) => a.id.localeCompare(b.id));
+    const selected = projects.at(-1)!;
+    const page = (await app.inject({ url: '/api/projects?limit=100', headers })).json<{ projects: Project[] }>().projects;
+    assert.equal(page.length, 100);
+    assert.ok(!page.some(project => project.id === selected.id));
+    const response = await app.inject({ url: `/api/projects/${selected.id}`, headers });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json().project, selected);
+    const next = (await app.inject({ url: `/api/projects?limit=100&cursor=${page.at(-1)!.id}`, headers })).json().projects;
+    assert.deepEqual(next, [selected]);
+    assert.equal((await app.inject({ url: '/api/projects/not-a-uuid', headers })).statusCode, 400);
+    assert.equal((await app.inject({ url: `/api/projects/${randomUUID()}`, headers })).statusCode, 404);
+  } finally { await app.close(); }
+});
+
+test('integrated runtime collector reaches HTTP without promoting container prerequisites to game readiness', { timeout: 10000 }, async () => {
+  const missing = async (): Promise<never> => { throw Object.assign(new Error('Absent fixture'), { code: 'ENOENT' }); };
+  const report = await collect_diagnostics({
+    env: { VIBEMOD_EXECUTION_CONTEXT: 'container' }, home: '/fixture',
+    now: () => new Date('2026-12-06T22:00:00.000Z'),
+    system: { platform: 'linux', arch: 'x64', cpu_count: 1, memory_total_bytes: 1024 },
+    fs: { stat: missing, realpath: missing, read: missing, list: missing, disk: async () => ({ available_bytes: 2 ** 31, total_bytes: 2 ** 32 }) },
+    runner: async () => ({ exit_code: null, stdout: '', stderr: '', error_code: 'ENOENT' }),
+  });
+  const { app, headers } = await fixture({ collectDiagnostics: async () => report });
+  try {
+    const response = await app.inject({ url: '/api/runtime/diagnostics', headers });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), report);
+    const diagnostics = response.json<RuntimeDiagnostics>();
+    assert.equal(diagnostics.execution_context, 'container');
+    assert.equal(diagnostics.checks.find(check => check.id === 'docker_cli')?.status, 'missing');
+    for (const id of ['docker_daemon', 'graphics_context', 'game_readiness']) assert.equal(diagnostics.checks.find(check => check.id === id)?.status, 'unknown');
   } finally { await app.close(); }
 });
 

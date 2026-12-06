@@ -4,11 +4,45 @@
 
 Канонический repository: [ech00f/vibemod](https://github.com/ech00f/vibemod). План и ответы владельца: 6 декабря 2026 года. Агентная структура и разделение на Tasks берут за референс [ARTEX](https://github.com/BaaRai/ARTEX), с адаптацией под разработку GMod.
 
-**Сейчас здесь документация и план.** Приложение, container recipes и bridge ещё не реализованы; игра не устанавливалась, технические эксперименты и измерения ресурсов не выполнялись.
+**Реализован первый локальный срез Tasks.** Control хранит проекты, задачи, сообщения и события в SQLite; React UI работает с настоящим API и показывает read-only диагностику наблюдаемого host/container. Есть Docker/Compose для control + web и отдельный opt-in GLua diagnostic addon. Agent executor, intent engine, review/acceptance receipts и игровая интеграция ещё не реализованы. Игра и Steam в рамках этого среза не устанавливались и не запускались.
 
-## Как это работает
+## Запуск первого среза
 
-Владелец открывает web IDE, создаёт Task и описывает задачу. Coordinator уточняет требования, делегирует код исполнителям, получает независимые verdicts и показывает готовый результат. После приёмки — local commit и настроенный push в GitHub/GitLab/Gitea или другой Git remote.
+Нужны Node >=24.12 и pnpm 12.13.0 (версия закреплена в package manager и lockfile). Из корня repository:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm start
+```
+
+Открыть `http://127.0.0.1:4310`. Для разработки `pnpm dev` сначала собирает contracts/runtime, затем запускает control и Vite: UI на `http://127.0.0.1:4311`, `/api` проксируется в control. Встроенных demo-проектов и поддельных agents/runs нет: создайте проект и задачу. Критерии приёмки задаются при создании; отправленная в очередь Task остаётся `queued`, пока не появится настоящий executor. Доступны уточнение, pause/resume, отмена и архивирование разрешённых состояний.
+
+Локальные данные: ignored `.vibemod/control.sqlite` с WAL; `VIBEMOD_DATA_DIR` меняет data root. `HOST` и `PORT` меняют bind (по умолчанию `127.0.0.1:4310`). Session bootstrap выполняет UI; записи проектов/задач сохраняются после перезапуска, browser session открывается заново. Списки загружаются страницами по 100 через «Ещё проекты»/«Ещё задачи»; выбранные в URL записи восстанавливаются отдельно. До полной загрузки поиск и счётчики охватывают загруженные задачи.
+
+Для control + production web в Node 24 контейнере:
+
+```sh
+docker compose up --build -d
+# Остановка с сохранением именованного data volume:
+docker compose down
+```
+
+Compose публикует только `127.0.0.1:4310`, использует пользователя `node`, read-only rootfs, persistent SQLite volume и ограниченный tmpfs. В control нет Docker socket, host Steam, GPU/display или игровых процессов. Диагностика в UI описывает контейнер, а не способности host. Host-диагностика: `pnpm --silent run doctor` (в pnpm 12 нужен явный `run`: одноимённая встроенная команда проверяет сам package manager); exit `1` означает missing/error prerequisite, `2` — container/unknown, `0` — только prerequisite pass. `game_readiness` и `graphics_context` остаются `unknown`.
+
+```sh
+pnpm typecheck
+pnpm test
+pnpm test:smoke
+pnpm test:browser
+pnpm test:docker
+```
+
+`test:smoke` проверяет собранный CLI, static assets, HTTP/CAS, pause/resume, перезапуск SQLite и настоящий runtime import на временных данных. `test:browser` дополнительно требует локальный Chromium (`CHROMIUM_PATH` переопределяет executable) и проверяет 101 проект/101 задачу, страницы, поиск, URL/reload и доступность runtime-кнопки на 390px. `test:docker` собирает image и проверяет production HTTP/диагностику/перезапуск в nonroot/read-only контейнере; ему нужен свободный loopback:4310. Smoke останавливают свои процессы и удаляют только собственные временные данные/labelled Docker resources; image/build cache остаются локально. Команды/ограничения GLua addon — в [GLua bridge](docs/development/GLUA-BRIDGE.md); engine smoke ещё не выполнен. Итоговые проверки с identity — в [integrated verification](docs/development/2026-12-06-integration.md).
+
+## Целевая архитектура
+
+В полном цикле владелец открывает web IDE, создаёт Task и описывает задачу. Coordinator уточняет требования, делегирует код исполнителям, получает независимые verdicts и показывает готовый результат. После приёмки — local commit и настроенный push в GitHub/GitLab/Gitea или другой Git remote.
 
 ```mermaid
 flowchart LR
@@ -23,14 +57,16 @@ flowchart LR
     M --> C
 ```
 
-Главный агент source code не пишет. Исполнители работают в отдельных worktrees; reviewers проверяют точную итоговую версию. У каждой Task собственные диалог, план, intents, граф выполнения, traces, budgets и история. Project Graph с заметками, кодом, решениями и свидетельствами общий, с тематическими вкладками.
+Главный агент source code не пишет. Исполнители работают в отдельных worktrees; reviewers проверяют точную итоговую версию. Целевая Task объединяет диалог, план, intents, граф выполнения, traces, budgets и историю. Project Graph с заметками, кодом, решениями и свидетельствами станет общим, с тематическими вкладками. В первом срезе доступны persistent диалог, budgets, lifecycle и события; остальные вкладки объясняют ещё отсутствующий engine.
 
-Linux GMod client и SRCDS работают на компьютере владельца в Docker, вместе с control и исполнением. Один игровой стенд используется по очереди; запуск по потребности и редкие кадры снижают idle-нагрузку. Внешняя модель доступна по API; hosted DB, память, search и telemetry не требуются. Steam bootstrap/update и optional Git sync — отдельно настраиваемые каналы; полный offline Steam не предполагается без проверки. Windows — после Linux MVP.
+Linux GMod client и SRCDS запланированы на компьютере владельца в Docker, вместе с control и исполнением. Один игровой стенд будет использоваться по очереди; запуск по потребности и редкие кадры должны снижать idle-нагрузку. Внешняя модель доступна по API; hosted DB, память, search и telemetry не требуются. Steam bootstrap/update и optional Git sync — отдельно настраиваемые каналы; полный offline Steam не предполагается без проверки. Windows — после Linux MVP.
 
 ## Документы
 
 | Что открыть | Ссылка |
 | --- | --- |
+| Первый реализованный Tasks/control/UI/diagnostics interface | [Первый срез](docs/IMPLEMENTATION-01.md) |
+| Проверки интеграции, команды и границы evidence | [Integrated verification](docs/development/2026-12-06-integration.md) |
 | Исходные ответы и обязательные требования | [Требования владельца](docs/REQUIREMENTS.md) |
 | Сценарии, аудитория и состав продукта | [Концепция](docs/PRODUCT.md) |
 | Разделение на Tasks, экраны и lifecycle | [Модель Tasks](docs/TASK-MODEL.md) |
@@ -56,4 +92,4 @@ Linux GMod client и SRCDS работают на компьютере владе
 
 ## Workspace и GitHub
 
-Локальный Git repository инициализирован на `main`, `origin` указывает на VibeMod. Документы сохранены в рабочем дереве; commits и публикация в GitHub не выполнялись. Навигация для последующих агентов — [AGENTS.md](AGENTS.md).
+`origin` указывает на VibeMod. Разработка и последовательная интеграция ведутся в отдельных feature branches/worktrees; проверенный итог и Git delivery координирует lead. Навигация для последующих агентов — [AGENTS.md](AGENTS.md). Этот срез не выполняет commit/push из UI.

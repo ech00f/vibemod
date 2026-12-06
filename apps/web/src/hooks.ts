@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText, isAbort } from "./api.ts";
+import { nextPage } from "./pagination.ts";
+import type { Page } from "./pagination.ts";
 
 export function useResource<T>(
   key: string | null,
@@ -52,6 +54,48 @@ export function useResource<T>(
           ? { ...previous, data: updater(previous.data) }
           : previous,
       ),
+  };
+}
+
+export function usePagedResource<T extends { id: string }>(
+  key: string | null,
+  loadFirst: (signal: AbortSignal) => Promise<Page<T>>,
+  loadNext: (cursor: string, signal: AbortSignal) => Promise<T[]>,
+) {
+  const resource = useResource(key, loadFirst);
+  const loader = useRef(loadNext);
+  loader.current = loadNext;
+  const pending = useRef<AbortController | null>(null);
+  const [more, setMore] = useState<{ key: string | null; loading: boolean; error: string | null }>({ key, loading: false, error: null });
+  useEffect(() => {
+    setMore({ key, loading: false, error: null });
+    return () => { pending.current?.abort(); pending.current = null; };
+  }, [key]);
+  async function loadMore() {
+    if (!key || pending.current || resource.loading || !resource.data?.hasMore || !resource.data.cursor) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setMore({ key, loading: true, error: null });
+    try {
+      const items = await loader.current(resource.data.cursor, controller.signal);
+      if (!controller.signal.aborted) resource.update(current => nextPage(current, items));
+    } catch (error) {
+      if (!controller.signal.aborted && !isAbort(error)) setMore({ key, loading: false, error: errorText(error) });
+    } finally {
+      if (pending.current === controller) pending.current = null;
+      if (!controller.signal.aborted) setMore(current => ({ ...current, loading: false }));
+    }
+  }
+  return {
+    ...resource,
+    moreLoading: more.key === key && more.loading,
+    moreError: more.key === key ? more.error : null,
+    loadMore,
+    reload: () => {
+      pending.current?.abort(); pending.current = null;
+      setMore({ key, loading: false, error: null });
+      resource.reload();
+    },
   };
 }
 
