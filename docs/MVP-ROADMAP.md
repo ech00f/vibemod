@@ -1,6 +1,6 @@
 # VibeMod: MVP и дорожная карта
 
-Статус: план после ответов владельца, 2026-12-06. Требования — [REQUIREMENTS.md](REQUIREMENTS.md). Сроки — предварительные трудозатраты; runtime эксперименты ещё не выполнялись.
+Статус на 2026-12-06: первый Tasks/control/UI/SQLite/diagnostics срез реализован; команды и evidence — в [integration report](development/2026-12-06-integration.md). Полный M0 gate с настоящим Linux client/SRCDS ещё не пройден; подготовка отдельных runtime module продолжается. Требования — [REQUIREMENTS.md](REQUIREMENTS.md). Сроки ниже остаются предварительными трудозатратами.
 
 ## Минимальный полный результат
 
@@ -76,4 +76,4 @@ Windows client/server adapters; несколько игроков при нал�
 4. Построить ручной delivery/evidence loop M1.
 5. Подключить сразу три роли и финальную приёмку M2; граф расширять на траекториях реального цикла.
 
-Лицензия VibeMod/bridge, численные resource limits, конкретный Linux graphics stack и версия model backend остаются открытыми implementation decisions. Публикация документов и создание GitHub issues не выполнялись.
+Лицензия VibeMod/bridge, численные resource limits, конкретный Linux graphics stack и версия model backend остаются открытыми implementation decisions. Документы опубликованы в Git; готовность первого среза отражена в отчёте выше. GitHub issues пока не создавались.

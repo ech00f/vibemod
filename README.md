@@ -67,6 +67,7 @@ Linux GMod client и SRCDS запланированы на компьютере 
 | --- | --- |
 | Первый реализованный Tasks/control/UI/diagnostics interface | [Первый срез](docs/IMPLEMENTATION-01.md) |
 | Проверки интеграции, команды и границы evidence | [Integrated verification](docs/development/2026-12-06-integration.md) |
+| Независимые Standards/Spec reviews и подтверждение combined tree | [Ревью первого среза](docs/development/2026-12-06-review.md) |
 | Исходные ответы и обязательные требования | [Требования владельца](docs/REQUIREMENTS.md) |
 | Сценарии, аудитория и состав продукта | [Концепция](docs/PRODUCT.md) |
 | Разделение на Tasks, экраны и lifecycle | [Модель Tasks](docs/TASK-MODEL.md) |

@@ -1,6 +1,6 @@
 # VibeMod: архитектура локальной Docker-среды
 
-Статус: предложенная implementation после ответов владельца, 2026-12-06. Обязательные требования — в [REQUIREMENTS.md](REQUIREMENTS.md). Repository: [ech00f/vibemod](https://github.com/ech00f/vibemod). Код ещё не реализован.
+Статус: целевая архитектура после ответов владельца, 2026-12-06. Обязательные требования — в [REQUIREMENTS.md](REQUIREMENTS.md). Repository: [ech00f/vibemod](https://github.com/ech00f/vibemod). Текущие реализованные возможности перечислены в [README.md](../README.md); первый Tasks/control/UI/diagnostics срез проверен отдельно в [integration evidence](development/2026-12-06-integration.md). Игровой runtime и agent loop остаются следующими этапами этой архитектуры.
 
 ## Размещение
 

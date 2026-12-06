@@ -1,6 +1,6 @@
 # VibeMod: риски, предположения и технические spikes
 
-Дата: 2026-12-06. Это журнал неизвестного для реализации, а не результаты выполненных экспериментов. Состояние всех S-* на момент написания: `not run`. Первичные факты см. в [client-runtime](research/client-runtime.md) и [server-debugging](research/server-debugging.md).
+Дата исходного плана: 2026-12-06; состояние всех S-* на момент его написания — `not run`. Последующие измеренные результаты хранятся отдельно: [prerequisite baseline](development/2026-12-06-runtime-baseline.md), [первый control/UI срез](development/2026-12-06-integration.md). Эти проверки ещё не закрывают игровой M0 или S-02. Первичные факты см. в [client-runtime](research/client-runtime.md) и [server-debugging](research/server-debugging.md).
 
 ## Риски, влияющие на форму продукта
 
