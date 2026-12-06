@@ -303,6 +303,77 @@ test('configuration is strict, durable, WAL-only, and never owns the caller hand
   assert.ok(memory.isOpen);
 });
 
+test('sparse registered kinds cannot poison schema or configuration before valid construction', (t) => {
+  const f = fixture();
+  const db = new DatabaseSync(f.path);
+  t.after(() => { db.close(); f.cleanup(); });
+  db.exec('PRAGMA journal_mode = WAL');
+  const schema_version = db.prepare('PRAGMA schema_version').get()?.schema_version;
+
+  assert.throws(() => new DurableJobs(db, { kinds: new Array<string>(1) }), code('invalid_input'));
+  assert.equal(db.prepare('PRAGMA schema_version').get()?.schema_version, schema_version);
+  assert.equal(db.isTransaction, false);
+
+  const jobs = new DurableJobs(db, { kinds: ['observe'] });
+  const job = jobs.enqueue({ kind: 'observe', idempotency_key: 'after-invalid-registry', payload: null });
+  const reopened = new DurableJobs(db, { kinds: ['observe'] });
+  assert.deepEqual(reopened.get({ job_id: job.id }), job);
+});
+
+test('registered kinds reject non-data arrays and invalid names without executing custom code', (t) => {
+  const f = fixture(); t.after(f.cleanup);
+  let callbacks = 0;
+  const getter = () => { callbacks++; return 'observe'; };
+  const partial = ['observe']; partial.length = 2;
+  const inherited = Object.create(Array.prototype, { 0: { get: getter } });
+  class Registry extends Array<string> {}
+  const invalid_registries: unknown[] = [
+    null, undefined, 'observe', {}, [], ['observe', 'observe'], ['BadKind'], [''], [null], [undefined],
+    ['a'.repeat(65)], Array.from({ length: 65 }, (_, index) => `kind.${index}`), partial,
+    Object.defineProperty(['observe'], '0', { get: getter }),
+    Object.defineProperty(['observe'], '0', { enumerable: false }),
+    Object.assign(['observe'], { extra: true }),
+    Object.defineProperty(['observe'], 'extra', { value: true }),
+    Object.assign(['observe'], { [Symbol('extra')]: true }),
+    Object.defineProperty(['observe'], 'map', { get() { callbacks++; return Array.prototype.map; } }),
+    Object.assign(['observe'], { map() { callbacks++; return ['observe']; } }),
+    Object.setPrototypeOf(['observe'], Object.create(Array.prototype)),
+    Object.setPrototypeOf(['observe'], null),
+    Object.setPrototypeOf(new Array<string>(1), inherited), new Registry('observe'),
+  ];
+  for (const [index, kinds] of invalid_registries.entries()) {
+    const db = new DatabaseSync(`${f.path}.${index}`);
+    try {
+      db.exec('PRAGMA journal_mode = WAL');
+      const schema_version = db.prepare('PRAGMA schema_version').get()?.schema_version;
+      assert.throws(() => new DurableJobs(db, { kinds: kinds as readonly string[] }), code('invalid_input'), `registry ${index}`);
+      assert.equal(db.prepare('PRAGMA schema_version').get()?.schema_version, schema_version);
+      assert.equal(db.isTransaction, false);
+      const jobs = new DurableJobs(db, { kinds: ['observe'] });
+      assert.equal(jobs.enqueue({ kind: 'observe', idempotency_key: 'after-invalid', payload: null }).kind, 'observe');
+    } finally {
+      db.close();
+    }
+  }
+  assert.equal(callbacks, 0);
+});
+
+test('plain frozen registries accept 64 unique kinds and 64-byte identifiers in any order', (t) => {
+  const f = fixture();
+  const db = new DatabaseSync(f.path);
+  t.after(() => { db.close(); f.cleanup(); });
+  db.exec('PRAGMA journal_mode = WAL');
+  const names = Array.from({ length: 64 }, (_, index) => `kind.${index}`);
+  names[0] = 'a'.repeat(64);
+  const kinds = Object.freeze(names);
+  const jobs = new DurableJobs(db, { kinds });
+  const reopened = new DurableJobs(db, { kinds: [...kinds].reverse() });
+  for (const kind of kinds) {
+    const job = jobs.enqueue({ kind, idempotency_key: kind, payload: null });
+    assert.deepEqual(reopened.get({ job_id: job.id }), job);
+  }
+});
+
 test('strict JSON, registered kinds, pagination, and timing inputs have finite budgets', (t) => {
   const f = fixture(); t.after(f.cleanup);
   const { jobs } = f.connect();

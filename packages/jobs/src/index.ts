@@ -24,12 +24,20 @@ export class DurableJobs {
 
   constructor(db: DatabaseSync, options: JobsOptions) {
     const input = record(options, ['kinds', 'clock', 'max_jobs', 'max_concurrency'], ['kinds']);
-    if (!Array.isArray(input.kinds) || input.kinds.length === 0 || input.kinds.length > 64) invalid('kinds must contain 1..64 registered kinds');
-    const kinds = input.kinds.map((kind: unknown) => {
-      const name = text(kind, 'kind', 64);
+    const registry = input.kinds;
+    if (!Array.isArray(registry) || Object.getPrototypeOf(registry) !== Array.prototype || registry.length === 0 || registry.length > 64) {
+      invalid('kinds must contain 1..64 registered kinds in a plain array');
+    }
+    if (Reflect.ownKeys(registry).length !== registry.length + 1) invalid('kinds must be dense without extra properties');
+    const kinds: string[] = [];
+    for (let index = 0; index < registry.length; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(registry, index);
+      if (!descriptor || !('value' in descriptor) || !descriptor.enumerable) invalid('kinds entries must be enumerable data properties');
+      const name = text(descriptor.value, 'kind', 64);
       if (!/^[a-z][a-z0-9._-]*$/u.test(name)) invalid('kind must be a registered lowercase identifier');
-      return name;
-    }).sort();
+      kinds.push(name);
+    }
+    kinds.sort();
     if (new Set(kinds).size !== kinds.length) invalid('Duplicate registered kind');
     if (Object.hasOwn(input, 'clock') && typeof input.clock !== 'function') invalid('clock must be a function');
     this.#db = db;

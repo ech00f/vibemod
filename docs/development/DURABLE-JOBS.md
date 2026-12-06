@@ -110,7 +110,7 @@ Idempotency keys, terminal jobs и receipts удерживаются, поэто
 
 | Поле/данные | Предел / default |
 | --- | --- |
-| Registered kinds | 1..64 unique lowercase identifiers, `[a-z][a-z0-9._-]*`, ≤64 UTF-8 bytes |
+| Registered kinds | Dense plain array: 1..64 unique lowercase identifiers, `[a-z][a-z0-9._-]*`, ≤64 UTF-8 bytes |
 | IDs, owners, idempotency/resource keys | Непустой текст ≤200 UTF-8 bytes без control characters |
 | Payload и finish result | Каждый ≤65,536 bytes канонического JSON, ≤4,096 nodes, depth ≤32 |
 | JSON values | Plain data objects/dense arrays; finite numbers и safe integer values; без cycles, accessors, custom prototypes, undefined, bigint, functions, sparse arrays или extra array properties |
@@ -124,17 +124,27 @@ Idempotency keys, terminal jobs и receipts удерживаются, поэто
 
 Invalid kinds/JSON/fields/numbers дают `invalid_input`. Другие codes: `capacity`, `idempotency_conflict`, `receipt_conflict`, `lease_lost`, `not_found`, `invalid_state`, `schema_mismatch`, `configuration_mismatch`. Null/undefined, переданные вместо optional numeric value, не считаются отсутствующим полем. Переполнение deadline/token отклоняется до выдачи ownership.
 
+Registry `kinds` проверяется до обращения к DB: требуется обычный `Array.prototype`, собственный enumerable data property для каждого index и отсутствие дополнительных string/symbol properties. Sparse arrays, accessors, custom prototypes/subclasses и собственные array methods отклоняются без вызова getters или custom methods. Frozen plain arrays разрешены. Имена копируются и сортируются только после проверки; invalid registry не инициализирует schema и не закрепляет durable configuration.
+
 ## Evidence
 
-Проверено 2026-12-06 UTC на source commit, содержащем этот документ:
+Историческая проверка исходного isolated slice 2026-12-06 UTC, до исправления registry:
 
 - Host Node `v26.11.1`: package `build`, strict source+test `typecheck`, `test` — **13 passed, 0 failed**.
 - Pinned dev tooling: TypeScript `5.9.3`, tsx `4.23.15`, `@types/node` `26.6.11`; использованы уже существующие ignored package-local tools и local `node_modules` symlink. Root manifest/lockfile не менялись.
-- Compiled ESM JavaScript из production build: **13 passed, 0 failed** в Node `v24.23.0`, image ID `sha256:b7d93c144597429bfdb75e2c8b84fc5aa0e95d2bdd9519eb81f597a7b7749428` (`vibemod-control:integration`).
+- Compiled ESM JavaScript из production build: **13 passed, 0 failed** в Node `v24.23.0`, image ID `sha256:b7d93c144597429bfdb75e2c8b84fc5aa0e95d2bdd9519eb81f597a7b7749428` (`vibemod-control:integration`). Эта историческая container-проверка после registry fix не повторялась.
 - Isolated container: network none, UID/GID `1000:1000`, read-only root/source mount, без Docker socket/product DB mounts; `cap-drop ALL`, no-new-privileges, 384 MiB RAM, 1 CPU, 128 pids, 64 MiB tmpfs. Контейнер удалён после проверки; running product services не использовались.
 - Настоящие file-backed WAL tests включают два connection/две одновременно claim'ящие worker threads, default global slot, shared-resource exclusion, expiry/cancel gate, abrupt child process exit/restart, durable fencing, backward clock после rejected heartbeat, immutable retry receipts при новой ownership, попытки/retry delay/exhaustion, caller Task/outbox rollback+commit, rollback предварительных claim/finish receipts, nested schema initialization и неизменность `user_version`, strict JSON/number/list limits и ownership caller handle.
 
-Из `packages/jobs` с установленными pinned dev tools:
+Повторная проверка registry fix 2026-12-06 UTC, starting commit `2f68bb4dcc2e74430656cb52cca33b4bd18cdc80`:
+
+- До изменения source новый public-interface test с `kinds: new Array(1)` дал **1 failed**, exit 1, `Missing expected exception`. После исправления — **16 passed, 0 failed**: исходные 13 tests и три registry regressions.
+- Host Node `v26.11.1`: strict source+test `typecheck`, production `build`, все **16 tests passed** через существующий tsx.
+- Exact minimum Node `v24.12.0`: strict source+test `typecheck` и production `build` завершились с exit 0; compiled tests против production ESM из этого build — **16 passed, 0 failed**. Использован существующий read-only binary из соседнего evidence worktree; downloads и container/runtime mutations не выполнялись.
+- Regressions проверяют fresh WAL DB после sparse registry; ещё 24 malformed registries/names проверяют empty/duplicate/length bounds, non-array values, holes, accessors, non-enumerable entries, extra string/symbol properties, custom methods/prototypes/subclasses. Отказ оставляет SQLite `schema_version` неизменным и не открывает transaction; valid construction и enqueue затем работают на том же DB. Getter/custom-method counters остаются нулевыми.
+- Valid frozen plain array с 64 unique kinds, включая identifier ровно 64 bytes, принимает все kinds; повторное открытие с обратным порядком сохраняет configuration и jobs. Single-kind registry проверяется после invalid input. Независимый финальный verdict по этому fix не заявляется.
+
+Исторические команды из `packages/jobs` с установленными pinned dev tools:
 
 ```sh
 npm run build
@@ -152,4 +162,17 @@ docker run --rm --network none --user 1000:1000 --read-only \
   -c 'node --version && node --test --test-reporter=spec .validation/compiled/test/jobs.test.js'
 ```
 
-Node `24.12.0` exact-minimum, control HTTP wiring, shared Task/outbox **product** integration, runtime generation/command fencing, scheduler/worker loop, independent combined-tree review и GMod/model effects — **NOT RUN / не входят в этот isolated module slice**. Тесты на 24.23.0 подтверждают Node 24 runtime, но не подменяют отдельную проверку exact minimum. Queue success не меняет Task/Intent/acceptance state: их lifecycle и human acceptance остаются обязанностью control согласно [Task model](../TASK-MODEL.md).
+Повторная проверка exact minimum из `packages/jobs`, с уже существующим `.validation/compiled/package.json` (`{"type":"module"}`):
+
+```sh
+JOBS_NODE24=../../../evidence/packages/evidence/.validation/node-v24.12.0-linux-x64/bin/node
+"$JOBS_NODE24" --version
+"$JOBS_NODE24" node_modules/typescript/bin/tsc -p tsconfig.test.json
+"$JOBS_NODE24" node_modules/typescript/bin/tsc -p tsconfig.json
+"$JOBS_NODE24" node_modules/typescript/bin/tsc -p tsconfig.test.json --noEmit false --outDir .validation/compiled --declaration false --sourceMap false
+cp test/claim-worker.mjs .validation/compiled/test/claim-worker.mjs
+cp dist/index.js dist/types.js dist/validation.js .validation/compiled/src/
+"$JOBS_NODE24" --test --test-reporter=spec .validation/compiled/test/jobs.test.js
+```
+
+Control HTTP wiring, shared Task/outbox **product** integration, runtime generation/command fencing, scheduler/worker loop, independent combined-tree review и GMod/model effects — **NOT RUN / не входят в этот isolated module slice**. Queue success не меняет Task/Intent/acceptance state: их lifecycle и human acceptance остаются обязанностью control согласно [Task model](../TASK-MODEL.md).
