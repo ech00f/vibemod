@@ -1,0 +1,17 @@
+{
+  "name": "vibemod",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.13.0",
+  "engines": { "node": ">=24.12.0", "pnpm": "12.13.0" },
+  "scripts": {
+    "dev": "pnpm --filter @vibemod/contracts build && pnpm --filter @vibemod/runtime --if-present run build && pnpm --parallel --filter @vibemod/contracts --filter @vibemod/control --filter @vibemod/web run dev",
+    "build": "pnpm -r run build",
+    "start": "pnpm --filter @vibemod/control start",
+    "test": "pnpm --filter @vibemod/contracts build && pnpm -r --if-present run test",
+    "typecheck": "pnpm --filter @vibemod/contracts build && pnpm -r --if-present run typecheck",
+    "doctor": "pnpm --filter @vibemod/runtime doctor"
+  },
+  "devDependencies": { "@types/node": "26.6.11", "tsx": "4.23.15", "typescript": "5.9.3" }
+}

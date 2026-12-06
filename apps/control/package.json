@@ -1,0 +1,10 @@
+{
+  "name": "@vibemod/control", "version": "0.1.0", "private": true, "type": "module",
+  "main": "./dist/index.js", "types": "./dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "scripts": {
+    "dev": "tsx watch src/main.ts --dev", "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js", "typecheck": "tsc -p tsconfig.test.json", "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": { "@vibemod/contracts": "workspace:*", "fastify": "5.12.8", "@fastify/static": "11.0.0" }
+}
