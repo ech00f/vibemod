@@ -1,0 +1,30 @@
+name: vibemod
+services:
+  control:
+    build:
+      context: .
+      target: control
+    init: true
+    ports:
+      - "127.0.0.1:4310:4310"
+    environment:
+      HOST: 0.0.0.0
+      PORT: "4310"
+      VIBEMOD_DATA_DIR: /app/.vibemod
+      VIBEMOD_EXECUTION_CONTEXT: container
+    volumes:
+      - control-data:/app/.vibemod
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    restart: unless-stopped
+volumes:
+  control-data:
+    name: vibemod-control-data
