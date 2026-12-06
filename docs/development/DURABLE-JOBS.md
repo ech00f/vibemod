@@ -111,7 +111,7 @@ Idempotency keys, terminal jobs и receipts удерживаются, поэто
 | Поле/данные | Предел / default |
 | --- | --- |
 | Registered kinds | Dense plain array: 1..64 unique lowercase identifiers, `[a-z][a-z0-9._-]*`, ≤64 UTF-8 bytes |
-| IDs, owners, idempotency/resource keys | Непустой текст ≤200 UTF-8 bytes без control characters |
+| IDs, owners, idempotency/resource keys | Непустой корректный Unicode-текст ≤200 UTF-8 bytes без control characters; lone UTF-16 surrogates отклоняются |
 | Payload и finish result | Каждый ≤65,536 bytes канонического JSON, ≤4,096 nodes, depth ≤32 |
 | JSON values | Plain data objects/dense arrays; finite numbers и safe integer values; без cycles, accessors, custom prototypes, undefined, bigint, functions, sparse arrays или extra array properties |
 | `lease_ms` | Integer 1..3,600,000; absolute deadline также должен оставаться safe integer |
@@ -123,6 +123,10 @@ Idempotency keys, terminal jobs и receipts удерживаются, поэто
 | List/reconcile scan `limit` | Integer 1..100, default 100 |
 
 Invalid kinds/JSON/fields/numbers дают `invalid_input`. Другие codes: `capacity`, `idempotency_conflict`, `receipt_conflict`, `lease_lost`, `not_found`, `invalid_state`, `schema_mismatch`, `configuration_mismatch`. Null/undefined, переданные вместо optional numeric value, не считаются отсутствующим полем. Переполнение deadline/token отклоняется до выдачи ownership.
+
+Identity text проверяется до SQLite bindings и использования keys: lone high/low UTF-16 surrogates дают `invalid_input`, поэтому UTF-8 replacement не меняет owner/key identity. Корректный non-ASCII текст, astral surrogate pairs и U+FFFD сохраняются без normalization; composed/decomposed формы остаются разными identities. Строки и object keys внутри payload/result проходят JSON escaping и могут содержать escaped lone surrogates.
+
+JSON arrays требуют обычный `Array.prototype`, включая вложенные значения payload и finish result. Subclasses, изменённые/null prototypes и accessor entries отклоняются без выполнения getters; plain/frozen dense arrays разрешены.
 
 Registry `kinds` проверяется до обращения к DB: требуется обычный `Array.prototype`, собственный enumerable data property для каждого index и отсутствие дополнительных string/symbol properties. Sparse arrays, accessors, custom prototypes/subclasses и собственные array methods отклоняются без вызова getters или custom methods. Frozen plain arrays разрешены. Имена копируются и сортируются только после проверки; invalid registry не инициализирует schema и не закрепляет durable configuration.
 
@@ -143,6 +147,37 @@ Registry `kinds` проверяется до обращения к DB: треб�
 - Exact minimum Node `v24.12.0`: strict source+test `typecheck` и production `build` завершились с exit 0; compiled tests против production ESM из этого build — **16 passed, 0 failed**. Использован существующий read-only binary из соседнего evidence worktree; downloads и container/runtime mutations не выполнялись.
 - Regressions проверяют fresh WAL DB после sparse registry; ещё 24 malformed registries/names проверяют empty/duplicate/length bounds, non-array values, holes, accessors, non-enumerable entries, extra string/symbol properties, custom methods/prototypes/subclasses. Отказ оставляет SQLite `schema_version` неизменным и не открывает transaction; valid construction и enqueue затем работают на том же DB. Getter/custom-method counters остаются нулевыми.
 - Valid frozen plain array с 64 unique kinds, включая identifier ровно 64 bytes, принимает все kinds; повторное открытие с обратным порядком сохраняет configuration и jobs. Single-kind registry проверяется после invalid input. Независимый финальный verdict по этому fix не заявляется.
+
+Проверка Unicode identity и JSON array prototypes 2026-12-06 UTC, starting commit `755c52767258c22f352e818703a950dd9cc5dc31` (чистая база после registry fix):
+
+- Неизменённая база на host Node `v26.11.1`: **16 passed, 0 failed**. Constructor, registry validation, package configuration и исходные 16 tests в этом patch не изменялись.
+- Unicode red, до изменения `text()`, на **обоих** Node `v26.11.1` и exact minimum `v24.12.0`: **6 failed, 1 passed**, exit 1. Отдельно упали high/low surrogate cases для owner, idempotency/resource keys и job IDs с `Missing expected exception`; valid Unicode/escaped JSON case уже проходил. Локальные ignored logs: [host](../../packages/jobs/.validation/unicode-red-host.log), [minimum](../../packages/jobs/.validation/unicode-red-node24.log).
+- Array red, после Unicode fix, но до проверки prototype: **2 failed, 0 passed**, exit 1 на обоих runtimes. `Array` subclass принимался и как вложенный payload, и как вложенный finish result; оба отказа были `Missing expected exception`. Локальные ignored logs: [host](../../packages/jobs/.validation/arrays-red-host.log), [minimum](../../packages/jobs/.validation/arrays-red-node24.log).
+- Итог на **каждом** runtime: strict source+test `typecheck` и production `build` — exit 0; source suite через существующий tsx — **25 passed, 0 failed**; compiled tests против production ESM — **25 passed, 0 failed**. Перед compiled run emitted `src` заменён тремя production JS files из `dist`, идентичность проверена `cmp`.
+- Девять новых tests проверяют high/low surrogates в claim/heartbeat/finish и receipt replay, idempotency/resource identity, все job-ID boundaries (`get/cancel/heartbeat/finish/reconcile/list` cursor), отсутствие расхода attempt/token, poisoned keys и потери live lease после отказа. Положительные cases сохраняют non-ASCII/astral pairs/U+FFFD, различие composed/decomposed identities, escaped JSON surrogates и replay после reopen.
+- Payload и result проверяют по шесть malformed array variants: subclass, custom inherited/null/object prototypes, inherited `toJSON` getter и accessor index. Getter counters остаются 0; отказ не резервирует key, не освобождает lease и не создаёт receipt. Вложенные plain/frozen arrays принимаются и сохраняют canonical replay.
+- Использованы существующие ignored TypeScript `5.9.3`, tsx `4.23.15` и read-only binary `../../../evidence/packages/evidence/.validation/node-v24.12.0-linux-x64/bin/node` из `packages/jobs`. Downloads, Docker и изменения других worktrees не выполнялись. Это авторская module-проверка, независимый combined-tree verdict не заявляется.
+- Полные локальные ignored logs итоговых suites: [host source](../../packages/jobs/.validation/final-host-source.log), [host production/typecheck/build](../../packages/jobs/.validation/final-host-production.log), [minimum source](../../packages/jobs/.validation/final-node24-source.log), [minimum production/typecheck/build](../../packages/jobs/.validation/final-node24-production.log). Эти logs не входят в source commit; результаты и команды сохранены здесь.
+
+Команды итоговой проверки из `packages/jobs`, с уже существующим `.validation/compiled/package.json` (`{"type":"module"}`):
+
+```sh
+set -eu
+JOBS_NODE24=../../../evidence/packages/evidence/.validation/node-v24.12.0-linux-x64/bin/node
+for JOBS_NODE in node "$JOBS_NODE24"; do
+  "$JOBS_NODE" --version
+  "$JOBS_NODE" --import tsx --test --test-reporter=spec test/jobs.test.ts
+  "$JOBS_NODE" node_modules/typescript/bin/tsc -p tsconfig.test.json
+  "$JOBS_NODE" node_modules/typescript/bin/tsc -p tsconfig.json
+  "$JOBS_NODE" node_modules/typescript/bin/tsc -p tsconfig.test.json --noEmit false --outDir .validation/compiled --declaration false --sourceMap false
+  cp test/claim-worker.mjs .validation/compiled/test/claim-worker.mjs
+  cp dist/index.js dist/types.js dist/validation.js .validation/compiled/src/
+  cmp dist/index.js .validation/compiled/src/index.js
+  cmp dist/types.js .validation/compiled/src/types.js
+  cmp dist/validation.js .validation/compiled/src/validation.js
+  "$JOBS_NODE" --test --test-reporter=spec .validation/compiled/test/jobs.test.js
+done
+```
 
 Исторические команды из `packages/jobs` с установленными pinned dev tools:
 

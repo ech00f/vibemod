@@ -20,8 +20,8 @@ export function record(value: unknown, allowed: readonly string[], required: rea
 }
 
 export function text(value: unknown, label: string, max = 200): string {
-  if (typeof value !== 'string' || value.length === 0 || Buffer.byteLength(value) > max || /[\u0000-\u001f\u007f]/u.test(value)) {
-    invalid(`${label} must be nonempty text of at most ${max} UTF-8 bytes without control characters`);
+  if (typeof value !== 'string' || value.length === 0 || Buffer.byteLength(value) > max || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)) {
+    invalid(`${label} must be nonempty well-formed Unicode text of at most ${max} UTF-8 bytes without control characters`);
   }
   return value;
 }
@@ -60,6 +60,7 @@ export function canonical_json(value: unknown): string {
     ancestors.add(item);
     let output: string;
     if (Array.isArray(item)) {
+      if (Object.getPrototypeOf(item) !== Array.prototype) invalid('JSON arrays must have the standard Array.prototype');
       if (item.length > 4096 || Reflect.ownKeys(item).length !== item.length + 1) invalid('JSON arrays must be dense without extra properties');
       output = emit('[') + Array.from({ length: item.length }, (_, index) => {
         const descriptor = Object.getOwnPropertyDescriptor(item, index);

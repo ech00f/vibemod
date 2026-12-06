@@ -374,6 +374,162 @@ test('plain frozen registries accept 64 unique kinds and 64-byte identifiers in 
   }
 });
 
+for (const [label, surrogate] of [['high', '\ud800'], ['low', '\udc00']] as const) {
+  test(`lone ${label} surrogates cannot consume attempts or impersonate a live owner`, (t) => {
+    const f = fixture(); t.after(f.cleanup);
+    const { jobs } = f.connect();
+    const queued = jobs.enqueue(request);
+    const malformed_owner = `worker${surrogate}`;
+    assert.throws(() => jobs.claim({ owner: malformed_owner, lease_ms: 100 }), code('invalid_input'));
+    assert.deepEqual(jobs.get({ job_id: queued.id }), queued);
+
+    const owner = 'worker\ufffd';
+    const claim = jobs.claim({ owner, lease_ms: 100 })!;
+    assert.equal(claim.attempt, 1);
+    assert.equal(claim.fencing_token, 1);
+    assert.equal(claim.lease_owner, owner);
+    const lease = { job_id: claim.id, owner, fencing_token: claim.fencing_token };
+    assert.throws(() => jobs.heartbeat({ ...lease, owner: malformed_owner, lease_ms: 200 }), code('invalid_input'));
+    assert.deepEqual(jobs.get({ job_id: claim.id }), claim);
+    assert.throws(() => jobs.finish({ ...lease, owner: malformed_owner, outcome: 'succeeded', result: null }), code('invalid_input'));
+    assert.deepEqual(jobs.get({ job_id: claim.id }), claim);
+    assert.deepEqual(jobs.heartbeat({ ...lease, lease_ms: 100 }), claim);
+    const completion = { ...lease, outcome: 'succeeded' as const, result: null };
+    const receipt = jobs.finish(completion);
+    assert.equal(receipt.owner, owner);
+    assert.throws(() => jobs.finish({ ...completion, owner: malformed_owner }), code('invalid_input'));
+    assert.deepEqual(jobs.finish(completion), receipt);
+  });
+
+  test(`lone ${label} surrogates cannot reserve idempotency keys or resource identities`, (t) => {
+    const f = fixture({ max_concurrency: 2 }); t.after(f.cleanup);
+    const { jobs } = f.connect();
+    const malformed_key = `start-${surrogate}`;
+    assert.throws(() => jobs.enqueue({ ...request, idempotency_key: malformed_key }), code('invalid_input'));
+    assert.deepEqual(jobs.list(), []);
+
+    const replacement_request = { ...request, idempotency_key: 'start-\ufffd', resource_key: 'host/\ufffd' };
+    const first = jobs.enqueue(replacement_request);
+    assert.equal(first.idempotency_key, 'start-\ufffd');
+    assert.equal(first.resource_key, 'host/\ufffd');
+    assert.throws(() => jobs.enqueue({ ...replacement_request, idempotency_key: malformed_key }), code('invalid_input'));
+    assert.equal(jobs.enqueue(replacement_request).id, first.id);
+    assert.throws(() => jobs.enqueue({ ...request, idempotency_key: 'after-invalid-resource', resource_key: `host/${surrogate}` }), code('invalid_input'));
+    assert.deepEqual(jobs.list(), [first]);
+    const second = jobs.enqueue({ ...replacement_request, idempotency_key: 'after-invalid-resource' });
+    assert.deepEqual(jobs.list(), [first, second]);
+
+    const claim = jobs.claim({ owner: 'worker', lease_ms: 100 })!;
+    assert.equal(claim.id, first.id);
+    assert.equal(jobs.claim({ owner: 'other', lease_ms: 100 }), null);
+    jobs.finish({ job_id: first.id, owner: 'worker', fencing_token: claim.fencing_token, outcome: 'succeeded', result: null });
+    const next = jobs.claim({ owner: 'other', lease_ms: 100 })!;
+    assert.equal(next.id, second.id);
+    assert.equal(next.attempt, 1);
+  });
+
+  test(`lone ${label} surrogates are rejected by every job ID boundary without losing a lease`, (t) => {
+    const f = fixture(); t.after(f.cleanup);
+    const { jobs } = f.connect();
+    const job = jobs.enqueue(request);
+    const claim = jobs.claim({ owner: 'worker', lease_ms: 100 })!;
+    const lease = { job_id: `${job.id}${surrogate}`, owner: 'worker', fencing_token: claim.fencing_token };
+    const operations: [string, () => unknown][] = [
+      ['get', () => jobs.get({ job_id: lease.job_id })],
+      ['cancel', () => jobs.cancel({ job_id: lease.job_id })],
+      ['heartbeat', () => jobs.heartbeat({ ...lease, lease_ms: 200 })],
+      ['finish', () => jobs.finish({ ...lease, outcome: 'succeeded', result: null })],
+      ['reconcile', () => jobs.reconcile({ job_id: lease.job_id, fencing_token: lease.fencing_token, resource_clear: true })],
+      ['list', () => jobs.list({ after_id: lease.job_id })],
+    ];
+    for (const [operation, run] of operations) {
+      assert.throws(run, code('invalid_input'), operation);
+      assert.deepEqual(jobs.get({ job_id: job.id }), claim);
+    }
+    const valid_lease = { ...lease, job_id: job.id };
+    assert.deepEqual(jobs.heartbeat({ ...valid_lease, lease_ms: 100 }), claim);
+    assert.equal(jobs.finish({ ...valid_lease, outcome: 'succeeded', result: null }).status_after, 'succeeded');
+  });
+}
+
+test('well-formed Unicode identities and escaped JSON surrogates round trip without normalization', (t) => {
+  const f = fixture({ max_concurrency: 2 }); t.after(f.cleanup);
+  const { db, jobs } = f.connect();
+  const owner = 'worker-é-🚀-\ufffd';
+  const payload = { '\ud800': 'value\udc00', text: 'é-🚀-\ufffd' };
+  const unicode_request = { ...request, idempotency_key: 'start-é-🚀-\ufffd', resource_key: 'host/é-🚀-\ufffd', payload };
+  const first = jobs.enqueue(unicode_request);
+  const decomposed = jobs.enqueue({ ...unicode_request, idempotency_key: 'start-e\u0301-🚀-\ufffd', resource_key: 'host/e\u0301-🚀-\ufffd' });
+  assert.equal(first.idempotency_key, unicode_request.idempotency_key);
+  assert.equal(first.resource_key, unicode_request.resource_key);
+  assert.deepEqual(first.payload, payload);
+  assert.notEqual(decomposed.id, first.id);
+  const claim = jobs.claim({ owner, lease_ms: 100 })!;
+  assert.equal(claim.lease_owner, owner);
+  assert.equal(jobs.claim({ owner: 'worker-e\u0301-🚀-\ufffd', lease_ms: 100 })?.id, decomposed.id);
+  const lease = { job_id: first.id, owner, fencing_token: claim.fencing_token };
+  assert.equal(jobs.heartbeat({ ...lease, lease_ms: 100 }).lease_owner, owner);
+  const completion = { ...lease, outcome: 'succeeded' as const, result: payload };
+  const receipt = jobs.finish(completion);
+  assert.equal(receipt.owner, owner);
+  assert.deepEqual(receipt.result, payload);
+  db.close();
+  const reopened = f.connect().jobs;
+  assert.deepEqual(reopened.finish(completion), receipt);
+  assert.deepEqual(reopened.get({ job_id: first.id })?.payload, payload);
+  assert.equal(reopened.get({ job_id: 'missing-é-🚀-\ufffd' }), null);
+  assert.throws(() => reopened.cancel({ job_id: 'missing-é-🚀-\ufffd' }), code('not_found'));
+});
+
+function invalid_json_arrays(getter: () => number): unknown[] {
+  class CustomArray extends Array<number> {}
+  return [
+    new CustomArray(1, 2),
+    Object.setPrototypeOf([1, 2], Object.create(Array.prototype)),
+    Object.setPrototypeOf([1, 2], null),
+    Object.setPrototypeOf([1, 2], {}),
+    Object.setPrototypeOf([1, 2], Object.create(Array.prototype, { toJSON: { get: getter } })),
+    Object.defineProperty([1, 2], '0', { get: getter }),
+  ];
+}
+
+test('payload rejects custom array prototypes without executing getters or reserving keys', (t) => {
+  const f = fixture(); t.after(f.cleanup);
+  const { jobs } = f.connect();
+  let getters = 0;
+  for (const payload of invalid_json_arrays(() => { getters++; return 1; })) {
+    assert.throws(() => jobs.enqueue({ ...request, payload: { nested: payload } as never }), code('invalid_input'));
+    assert.deepEqual(jobs.list(), []);
+  }
+  assert.equal(getters, 0);
+  const nested = [2, 3]; Object.freeze(nested);
+  const payload = [1, { nested }];
+  const job = jobs.enqueue({ ...request, payload });
+  assert.deepEqual(job.payload, [1, { nested: [2, 3] }]);
+  assert.equal(jobs.enqueue({ ...request, payload: [1, { nested: [2, 3] }] }).id, job.id);
+});
+
+test('finish rejects custom array prototypes without executing getters or releasing a lease', (t) => {
+  const f = fixture(); t.after(f.cleanup);
+  const { jobs } = f.connect();
+  const job = jobs.enqueue(request);
+  const claim = jobs.claim({ owner: 'worker', lease_ms: 100 })!;
+  const lease = { job_id: job.id, owner: 'worker', fencing_token: claim.fencing_token };
+  let getters = 0;
+  for (const result of invalid_json_arrays(() => { getters++; return 1; })) {
+    assert.throws(() => jobs.finish({ ...lease, outcome: 'succeeded', result: [result] as never }), code('invalid_input'));
+    assert.deepEqual(jobs.get({ job_id: job.id }), claim);
+  }
+  assert.equal(getters, 0);
+  assert.deepEqual(jobs.heartbeat({ ...lease, lease_ms: 100 }), claim);
+  const nested = [2, 3]; Object.freeze(nested);
+  const result = [1, { nested }];
+  const receipt = jobs.finish({ ...lease, outcome: 'succeeded', result });
+  assert.deepEqual(receipt.result, [1, { nested: [2, 3] }]);
+  assert.equal(receipt.status_after, 'succeeded');
+  assert.deepEqual(jobs.finish({ ...lease, outcome: 'succeeded', result: [1, { nested: [2, 3] }] }), receipt);
+});
+
 test('strict JSON, registered kinds, pagination, and timing inputs have finite budgets', (t) => {
   const f = fixture(); t.after(f.cleanup);
   const { jobs } = f.connect();
