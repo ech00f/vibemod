@@ -4,7 +4,7 @@ import { lstat, open, opendir, type FileHandle } from 'node:fs/promises';
 import type { BigIntStats } from 'node:fs';
 import path from 'node:path';
 import { BRIDGE_LIMITS, DROP_REASONS, EvidenceError, type IngestResult, type TrustedContext, type ValidatedBatch } from './types.js';
-import { contextIssues, validateBridgeBatch, validateTrustedContext } from './validation.js';
+import { canonicalJson, contextIssues, validateBridgeBatch, validateTrustedContext } from './validation.js';
 
 export interface ReadySpoolOptions {
   /** Explicit absolute Linux directory. Every ancestor must be a real directory. */
@@ -103,6 +103,89 @@ function dropSnapshot(value: unknown): boolean {
   return snapshot !== undefined && Object.entries(snapshot).every(([key, count]) =>
     (DROP_REASONS as readonly string[]).includes(key) && nonnegativeInteger(count));
 }
+function maximaDominate(value: unknown, incoming: ValidatedBatch['batch']['dropped']): boolean {
+  const maxima = fields(value);
+  return dropSnapshot(value) && maxima !== undefined && Object.entries(incoming).every(([reason, count]) =>
+    nonnegativeInteger(maxima[reason]) && maxima[reason] >= count);
+}
+function exactFields(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  return Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+}
+function positiveInteger(value: unknown): value is number {
+  return nonnegativeInteger(value) && value > 0;
+}
+function receiptIssues(value: unknown, validated: ValidatedBatch, context: TrustedContext,
+  maxima: unknown, insertedEvents: number, duplicate: boolean): boolean {
+  const batch = validated.batch;
+  // At most six context declarations, one missing actor and one gap per event,
+  // one regression per counter, and batch ordering observations.
+  if (!Array.isArray(value) || value.length > batch.events.length * 8 + DROP_REASONS.length + 2) return false;
+  const local = contextIssues(batch, context);
+  const maxDrops = fields(maxima)!;
+  const seen = new Set<string>();
+  let eventGaps = 0;
+  let outOfOrder = false;
+  let regressions = 0;
+  for (const item of value) {
+    const issue = fields(item);
+    if (!issue) return false;
+    let key: string;
+    switch (issue.kind) {
+      case 'unverified_context': {
+        if (!exactFields(issue, ['kind', 'eventId', 'field', 'declared']) || typeof issue.declared !== 'string'
+            || !(issue.field === 'source_revision' || (issue.field === 'task_id' && context.taskId === undefined)
+              || (issue.field === 'run_id' && context.runId === undefined))) return false;
+        const event = batch.events.find(event => event.id === issue.eventId);
+        if (!event || event[issue.field] !== issue.declared) return false;
+        key = canonicalJson(issue);
+        if (!duplicate && !local.some(expected => canonicalJson(expected) === key)) return false;
+        break;
+      }
+      case 'missing_actor': {
+        const expected = local.find(candidate => exactFields(issue, Object.keys(candidate))
+          && Object.entries(candidate).every(([field, expectedValue]) => issue[field] === expectedValue));
+        if (!expected) return false;
+        key = canonicalJson(expected);
+        break;
+      }
+      case 'event_sequence_gap_observed':
+      case 'batch_sequence_gap_observed':
+        if (!exactFields(issue, ['kind', 'from', 'to']) || !positiveInteger(issue.from)
+            || !positiveInteger(issue.to) || issue.from > issue.to) return false;
+        if (issue.kind === 'event_sequence_gap_observed') {
+          if (!batch.events.some(event => event.seq - 1 === issue.to)
+              || batch.events.some(event => event.seq >= (issue.from as number) && event.seq <= (issue.to as number))
+              || ++eventGaps > insertedEvents) return false;
+          key = `event_gap:${issue.to}`;
+        } else {
+          if (issue.to !== batch.batch_seq - 1) return false;
+          key = 'batch_order';
+        }
+        break;
+      case 'out_of_order_batch':
+        if (!exactFields(issue, ['kind', 'previousHigh', 'incoming']) || !positiveInteger(issue.previousHigh)
+            || issue.incoming !== batch.batch_seq || issue.previousHigh <= issue.incoming) return false;
+        outOfOrder = true;
+        key = 'batch_order';
+        break;
+      case 'drop_counter_regression':
+        if (!exactFields(issue, ['kind', 'reason', 'previous', 'incoming'])
+            || typeof issue.reason !== 'string' || !(DROP_REASONS as readonly string[]).includes(issue.reason)
+            || !nonnegativeInteger(issue.previous) || !nonnegativeInteger(issue.incoming)
+            || issue.previous <= issue.incoming || issue.previous !== maxDrops[issue.reason]
+            || issue.incoming !== (batch.dropped[issue.reason as keyof typeof batch.dropped] ?? 0)) return false;
+        regressions++;
+        key = `regression:${issue.reason}`;
+        break;
+      default: return false;
+    }
+    if (seen.has(key)) return false;
+    seen.add(key);
+  }
+  if (outOfOrder && regressions > 0) return false;
+  // Duplicate receipts retain the expectations used at original acceptance.
+  return local.every(issue => (duplicate && issue.kind === 'unverified_context') || seen.has(canonicalJson(issue)));
+}
 function receiptMatches(value: unknown, validated: ValidatedBatch, context: TrustedContext): value is IngestResult {
   const result = fields(value);
   const receipt = fields(result?.receipt);
@@ -116,8 +199,9 @@ function receiptMatches(value: unknown, validated: ValidatedBatch, context: Trus
     && nonnegativeInteger(receipt.insertedEvents) && nonnegativeInteger(receipt.duplicateEvents)
     && receipt.insertedEvents + receipt.duplicateEvents === receipt.eventCount
     && receipt.delivery === 'best_effort' && receipt.completeness === 'not_asserted'
-    && dropSnapshot(receipt.reportedDrops) && dropSnapshot(receipt.maxReportedDrops)
-    && Array.isArray(receipt.issues)
+    && dropSnapshot(receipt.reportedDrops) && maximaDominate(receipt.maxReportedDrops, validated.batch.dropped)
+    && canonicalJson(receipt.reportedDrops) === canonicalJson(validated.batch.dropped)
+    && receiptIssues(receipt.issues, validated, context, receipt.maxReportedDrops, receipt.insertedEvents, result.status === 'duplicate')
     && receipt.bodySha256 === validated.bodySha256 && receipt.bridgeSession === validated.batch.bridge_session
     && receipt.batchSeq === validated.batch.batch_seq && ns.projectId === context.projectId
     && ns.targetId === context.targetId && ns.instanceId === context.instanceId
