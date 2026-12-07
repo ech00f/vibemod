@@ -39,3 +39,4 @@ export interface MessageResponse { message: Message; task: Task }
 export interface EventsResponse { events: TaskEvent[] }
 export type TaskDetailResponse = TaskDetail;
 export * from './validation.js';
+export * from './manual-sessions.js';

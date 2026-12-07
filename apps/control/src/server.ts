@@ -7,6 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { API_VERSION, ValidationError, parseAfter, parseLimit, parseQuery, parseUuid } from '@vibemod/contracts';
 import type { RuntimeDiagnostics } from '@vibemod/contracts';
 import { StoreError, TaskStore } from './store.js';
+import { JobsError } from '@vibemod/jobs';
+import type { ManualSessionsOptions } from './manual-sessions.js';
+import { listenManualSessionManager } from './manual-session-manager.js';
+import type { ManualSessionManagerOptions } from './manual-session-manager.js';
 
 export interface ControlServerOptions {
   databasePath?: string;
@@ -16,6 +20,8 @@ export interface ControlServerOptions {
   webRoot?: string;
   collectDiagnostics?: () => Promise<RuntimeDiagnostics>;
   diagnosticsCacheMs?: number;
+  manualSessions?: ManualSessionsOptions;
+  manager?: ManualSessionManagerOptions;
 }
 export async function loadRuntimeDiagnostics(): Promise<RuntimeDiagnostics> {
   let runtime: typeof import('@vibemod/runtime');
@@ -27,7 +33,9 @@ export async function loadRuntimeDiagnostics(): Promise<RuntimeDiagnostics> {
   return runtime.collect_diagnostics();
 }
 export async function createControlServer(options: ControlServerOptions = {}) {
-  const store = options.store ?? new TaskStore(options.databasePath ?? resolve(process.cwd(), '.vibemod/control.sqlite'));
+  if (options.store && options.manualSessions) throw new Error('Configure manual sessions on the supplied TaskStore');
+  const store = options.store ?? new TaskStore(options.databasePath ?? resolve(process.cwd(), '.vibemod/control.sqlite'),
+    options.manualSessions ? { manualSessions: options.manualSessions } : {});
   const app = Fastify({ logger: false, bodyLimit: 65_536, requestTimeout: 10_000, connectionTimeout: 10_000, trustProxy: false });
   const port = options.port ?? 4310;
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]);
@@ -62,6 +70,7 @@ export async function createControlServer(options: ControlServerOptions = {}) {
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof StoreError) return reply.code(error.statusCode).send({ error: { code: error.code, message: error.message } });
     if (error instanceof ValidationError) return reply.code(400).send({ error: { code: error.code, message: error.message } });
+    if (error instanceof JobsError) return reply.code(error.code === 'invalid_input' ? 400 : 409).send({ error: { code: error.code.toUpperCase(), message: error.message } });
     const status = typeof error === 'object' && error !== null && 'statusCode' in error ? Number(error.statusCode) : 500;
     if (status === 413) return reply.code(413).send({ error: { code: 'BODY_TOO_LARGE', message: 'Request body exceeds 65536 bytes' } });
     if (status === 400 || status === 415) return reply.code(status).send({ error: { code: 'INVALID_REQUEST', message: status === 415 ? 'Expected application/json' : 'Malformed request body or URL' } });
@@ -96,6 +105,33 @@ export async function createControlServer(options: ControlServerOptions = {}) {
     const query = parseQuery(request.query, ['after', 'limit']);
     return { events: store.listEvents(parseUuid(request.params.id), parseAfter(query.after), parseLimit(query.limit)) };
   });
+  const manual = store.manualSessions;
+  if (manual) {
+    app.get('/api/manual-session-profiles', async request => {
+      const query = parseQuery(request.query, ['project_id']);
+      const id = parseUuid(query.project_id, 'project_id'); store.getProject(id);
+      return { profiles: manual.profiles(id) };
+    });
+    app.get<{ Params: { id: string } }>('/api/tasks/:id/manual-sessions', async request => {
+      const query = parseQuery(request.query, ['limit', 'cursor']);
+      return { sessions: manual.list(request.params.id, { limit: parseLimit(query.limit), ...(query.cursor === undefined ? {} : { cursor: parseUuid(query.cursor, 'cursor') }) }) };
+    });
+    app.post<{ Params: { id: string } }>('/api/tasks/:id/manual-sessions', async (request, reply) => {
+      parseQuery(request.query, []); return reply.code(201).send(manual.create(request.params.id, request.body));
+    });
+    app.get<{ Params: { id: string } }>('/api/manual-sessions/:id', async request => {
+      parseQuery(request.query, []); return { session: manual.get(request.params.id) };
+    });
+    app.post<{ Params: { id: string } }>('/api/manual-sessions/:id/stop', async request => {
+      parseQuery(request.query, []); return manual.stop(request.params.id, request.body);
+    });
+    app.get<{ Params: { id: string } }>('/api/manual-sessions/:id/evidence', async request => {
+      const query = parseQuery(request.query, ['after', 'limit']);
+      return manual.evidence(request.params.id, parseAfter(query.after), parseLimit(query.limit));
+    });
+  }
+  let manager: Awaited<ReturnType<typeof listenManualSessionManager>> | undefined;
+  if (options.manager) app.addHook('onReady', async () => { manager = await listenManualSessionManager(store, options.manager!); });
   const collect = options.collectDiagnostics ?? loadRuntimeDiagnostics;
   let cached: { until: number; value: RuntimeDiagnostics } | undefined;
   let collecting: Promise<RuntimeDiagnostics> | undefined;
@@ -114,6 +150,6 @@ export async function createControlServer(options: ControlServerOptions = {}) {
     if (!isApi(path) && hasWeb && request.method === 'GET' && !path.split('/').at(-1)?.includes('.') && request.headers.accept?.includes('text/html')) return reply.sendFile('index.html');
     return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Resource not found' } });
   });
-  app.addHook('onClose', async () => { sessions.clear(); if (!options.store) store.close(); });
+  app.addHook('onClose', async () => { sessions.clear(); await manager?.close(); if (!options.store) store.close(); });
   return app;
 }

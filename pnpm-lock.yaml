@@ -187,6 +187,12 @@ importers:
       '@vibemod/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@vibemod/evidence':
+        specifier: workspace:*
+        version: link:../../packages/evidence
+      '@vibemod/jobs':
+        specifier: workspace:*
+        version: link:../../packages/jobs
       '@vibemod/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime

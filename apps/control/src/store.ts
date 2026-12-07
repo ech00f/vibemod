@@ -6,6 +6,8 @@ import {
   parseCreateProject, parseCreateTask, parsePostMessage, parseTaskAction, parseUuid,
 } from '@vibemod/contracts';
 import type { ListOptions, Message, Project, Task, TaskDetail, TaskEvent, TaskStatus } from '@vibemod/contracts';
+import { ManualSessions } from './manual-sessions.js';
+import type { ManualSessionsOptions } from './manual-sessions.js';
 
 export class StoreError extends Error {
   constructor(readonly statusCode: number, readonly code: string, message: string) { super(message); this.name = 'StoreError'; }
@@ -24,7 +26,8 @@ const cancellable: TaskStatus[] = [...pausable, 'paused', 'failed'];
 
 export class TaskStore {
   private readonly db: DatabaseSync;
-  constructor(databasePath: string) {
+  readonly manualSessions: ManualSessions | undefined;
+  constructor(databasePath: string, options: { manualSessions?: ManualSessionsOptions } = {}) {
     if (databasePath !== ':memory:') mkdirSync(dirname(resolve(databasePath)), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(databasePath);
     this.db.exec(`
@@ -53,6 +56,21 @@ export class TaskStore {
       CREATE INDEX IF NOT EXISTS events_task ON events(task_id, id);
       PRAGMA user_version = 1;
     `);
+    try {
+      this.manualSessions = options.manualSessions ? new ManualSessions(this.db, options.manualSessions, {
+        task: id => this.getTask(id),
+        event: (id, kind, payload, at, expectedVersion) => {
+          const task = expectedVersion === undefined ? this.getTask(id) : this.compareVersion(id, expectedVersion);
+          if (expectedVersion !== undefined) {
+            task.version++; task.updated_at = at;
+            const row = this.db.prepare('SELECT paused_from FROM tasks WHERE id = ?').get(id);
+            this.save(task, expectedVersion, (row?.paused_from as TaskStatus | null) ?? null);
+          }
+          this.event({ ...task, updated_at: at }, kind, kind.replaceAll('_', ' '), payload);
+          return task;
+        },
+      }) : undefined;
+    } catch (error) { this.db.close(); throw error; }
   }
   close(): void { this.db.close(); }
   private transaction<T>(action: () => T): T {
@@ -174,6 +192,7 @@ export class TaskStore {
       task.status = next; task.version += 1; task.updated_at = new Date().toISOString();
       this.save(task, value.expected_version, pausedFrom);
       this.event(task, `task.${value.action}`, `Task changed from ${previous} to ${next}`, { action: value.action, from: previous, to: next, version: task.version });
+      if (value.action === 'cancel') this.manualSessions?.stopForTask(id, task.updated_at);
       return task;
     });
   }

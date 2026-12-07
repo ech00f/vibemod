@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createControlServer } from './server.js';
+import { loadManualSessionsConfig } from './manual-session-config.js';
 
 const repositoryRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const host = process.env.HOST ?? '127.0.0.1';
@@ -10,6 +11,7 @@ const app = await createControlServer({
   port,
   databasePath: resolve(process.env.VIBEMOD_DATA_DIR ?? resolve(repositoryRoot, '.vibemod'), 'control.sqlite'),
   dev: process.argv.includes('--dev'),
+  ...(process.env.VIBEMOD_MANUAL_SESSIONS_CONFIG ? loadManualSessionsConfig(process.env.VIBEMOD_MANUAL_SESSIONS_CONFIG) : {}),
 });
 async function stop() { await app.close(); }
 process.once('SIGINT', () => { void stop(); });
