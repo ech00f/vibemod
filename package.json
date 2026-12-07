@@ -7,15 +7,16 @@
   "engines": { "node": ">=24.12.0", "pnpm": "12.13.0" },
   "scripts": {
     "dev": "pnpm --filter @vibemod/runtime... run build && pnpm --parallel --filter @vibemod/contracts --filter @vibemod/control --filter @vibemod/web run dev",
-    "build": "pnpm -r run build",
+    "build": "pnpm -r --workspace-concurrency=1 run build",
     "start": "pnpm --filter @vibemod/control start",
-    "test": "pnpm --filter @vibemod/runtime... run build && pnpm -r --if-present run test",
+    "test": "pnpm --filter @vibemod/runtime... run build && pnpm -r --workspace-concurrency=1 --if-present run test",
     "test:runtime-helpers": "python3 -B -m unittest discover -s infra/runtime/client -p 'test_*.py' && python3 -B infra/runtime/srcds/test_guards.py && python3 -B -m unittest discover -s infra/runtime/manager/tests -p 'test_*.py'",
-    "test:smoke": "pnpm build && node scripts/smoke-control.mjs && node scripts/smoke-foundations.mjs",
+    "test:smoke": "pnpm build && node scripts/smoke-control.mjs && node scripts/smoke-foundations.mjs && node scripts/smoke-workspace.mjs",
+    "test:smoke:workspace": "pnpm --filter @vibemod/workspace run build && node scripts/smoke-workspace.mjs",
     "test:browser": "pnpm build && node scripts/smoke-pagination.mjs",
     "test:docker": "docker build --target control -t vibemod-control:integration . && node scripts/smoke-docker.mjs",
-    "typecheck": "pnpm --filter @vibemod/runtime... run build && pnpm -r --if-present run typecheck",
+    "typecheck": "pnpm --filter @vibemod/runtime... run build && pnpm -r --workspace-concurrency=1 --if-present run typecheck",
     "doctor": "node --import tsx packages/runtime/src/doctor.ts"
   },
-  "devDependencies": { "@types/node": "26.6.11", "tsx": "4.23.15", "typescript": "5.9.3" }
+  "devDependencies": { "@types/node": "26.6.11", "@vibemod/workspace": "workspace:*", "tsx": "4.23.15", "typescript": "5.9.3" }
 }

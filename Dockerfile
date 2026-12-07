@@ -28,6 +28,8 @@ COPY --from=build --chown=node:node /app/packages/contracts/dist ./packages/cont
 COPY --from=build --chown=node:node /app/packages/runtime/dist ./packages/runtime/dist
 COPY --from=build --chown=node:node /app/packages/jobs/dist ./packages/jobs/dist
 COPY --from=build --chown=node:node /app/packages/evidence/dist ./packages/evidence/dist
+# Workspace is packaged for completeness; control has no workspace runtime caller.
+COPY --from=build --chown=node:node /app/packages/workspace/dist ./packages/workspace/dist
 RUN mkdir -p /app/.vibemod && chown node:node /app/.vibemod
 USER node
 EXPOSE 4310
