@@ -104,7 +104,7 @@ try {
   const clean = await host.createWorktree({ baseSha }, options);
   await host.removeWorktree(clean, options);
   passed = true;
-  console.log(`PASS workspace ${process.version}: public compiled ESM; isolated Git/worktree/CAS; scoped source read/list/search, expectedVersion edit, immutable/reopened snapshots and Git patch materialization; normal fixture paths only; package findings and runtime delivery remain open`);
+  console.log(`PASS workspace ${process.version}: public compiled ESM; isolated Git/worktree/CAS; scoped source read/list/search, expectedVersion edit, immutable/reopened snapshots and Git patch materialization; normal fixture paths only; edge regressions are checked by the package suite; runtime delivery remains unverified`);
 } finally {
   clearTimeout(deadline);
   if (passed) {

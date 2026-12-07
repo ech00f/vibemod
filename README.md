@@ -8,6 +8,8 @@
 
 `@vibemod/jobs` реализует durable очередь с leases, fencing tokens, cancellation и явным подтверждением освобождения ресурса. `@vibemod/evidence` проверяет bridge batches, сохраняет события и receipts с provenance в caller-owned WAL SQLite и читает bounded spool без удаления файлов. Пакеты проверены отдельно и вместе, но ещё не подключены к Tasks или игровому worker. Agent executor, intent engine, review/acceptance receipts и игровая интеграция ещё не реализованы; foundations не означают готовый runtime или успешную доставку source. [Точные проверки и image identity](docs/development/2026-12-07-foundations.md).
 
+`@vibemod/workspace` отдельно предоставляет scoped source readers, owned Git worktrees, version-guarded edits и immutable `SourceSnapshot`/CAS. Исправленный package сохранён без изменений; свежая интеграция проверяет **327 TypeScript tests**, включая **63 workspace tests**, на Node 26.11.1 и 24.12.0. Пакет ещё не подключён к coordinator, Tasks или runtime delivery. [Контракт workspace](docs/development/SOURCE-WORKSPACE.md) и [точные проверки/ограничения интеграции](docs/development/2026-12-07-workspace-integration.md); независимый review итогового combined tree остаётся отдельным gate.
+
 ## Запуск первого среза
 
 Нужны Node >=24.12 и pnpm 12.13.0 (версия закреплена в package manager и lockfile). Из корня repository:
@@ -36,11 +38,12 @@ Compose публикует только `127.0.0.1:4310`, использует �
 pnpm typecheck
 pnpm test
 pnpm test:smoke
+pnpm run test:smoke:workspace
 pnpm test:browser
 pnpm test:docker
 ```
 
-`test:smoke` проверяет собранный CLI, static assets, HTTP/CAS, pause/resume, перезапуск SQLite и настоящий runtime import на временных данных, затем совместимость jobs/evidence на одном WAL handle. `test:browser` дополнительно требует локальный Chromium (`CHROMIUM_PATH` переопределяет executable) и проверяет 101 проект/101 задачу, страницы, поиск, URL/reload и доступность runtime-кнопки на 390px. `test:docker` собирает image и проверяет production HTTP/диагностику/перезапуск в nonroot/read-only контейнере на временном loopback-порту; существующий listener 4310 не останавливается. `VIBEMOD_SMOKE_IMAGE` позволяет проверить уже собранный image. Smoke останавливают свои процессы и удаляют только собственные временные данные/labelled Docker resources; image/build cache остаются локально. Команды/ограничения GLua addon — в [GLua bridge](docs/development/GLUA-BRIDGE.md); игровой engine этим foundations-срезом не проверяется. Проверки первого UI — в [integrated verification](docs/development/2026-12-06-integration.md), новые **264** теста, minimum Node и production packaging — в [foundations evidence](docs/development/2026-12-07-foundations.md).
+`test:smoke` проверяет собранный CLI, static assets, HTTP/CAS, pause/resume, перезапуск SQLite и настоящий runtime import на временных данных, затем совместимость jobs/evidence на одном WAL handle и compiled workspace Git/worktree/CAS smoke. `test:smoke:workspace` отдельно собирает workspace и запускает тот же public-export smoke. Свежая workspace-интеграция запускала его напрямую; aggregate `test:smoke`, содержащий doctor, не запускался. `test:browser` дополнительно требует локальный Chromium (`CHROMIUM_PATH` переопределяет executable) и проверяет 101 проект/101 задачу, страницы, поиск, URL/reload и доступность runtime-кнопки на 390px. `test:docker` собирает image и проверяет production HTTP/диагностику/перезапуск в nonroot/read-only контейнере на временном loopback-порту; существующий listener 4310 не останавливается. `VIBEMOD_SMOKE_IMAGE` позволяет проверить уже собранный image. Smoke останавливают свои процессы и удаляют только собственные временные данные/labelled Docker resources; image/build cache остаются локально. Команды/ограничения GLua addon — в [GLua bridge](docs/development/GLUA-BRIDGE.md); игровой engine этим foundations-срезом не проверяется. Проверки первого UI — в [integrated verification](docs/development/2026-12-06-integration.md), новые **264** теста, minimum Node и production packaging — в [foundations evidence](docs/development/2026-12-07-foundations.md).
 
 ## Подготовка native Linux runtime
 
@@ -52,7 +55,7 @@ pnpm test:docker
 
 В repository добавлен отдельный [runtime session driver](docs/development/RUNTIME-MANAGER-DRIVER.md) на Python stdlib: bounded lifecycle interface, trusted profiles, fresh authorization, exact container identity, persistent target lock и crash interlock. Это source-only foundation; финальные независимые Standards/Spec reviews дали **READY**, исходный P2 exact-identity replay закрыт. Проверены **108 helper fixtures** и **14 дополнительных Spec probes**; [review record](docs/development/2026-12-07-session-driver-review.md) фиксирует точный snapshot и границы результата. Driver не подключён к control/Tasks или браузеру: ручной server session из UI ещё нет, private control wire и runner предстоит реализовать после заморозки контракта. `python3 -B -m manager` из `infra/runtime` намеренно завершается с кодом `2`.
 
-Driver поставляется в source repository, **не в production control image**: финальный control stage не копирует `infra/runtime`. Docker socket, новый service или runtime grant не добавлены. `running` описывает только process lifecycle; readiness остаётся неизвестной, source attribution — `incomplete`. `SourceSnapshot`, `RuntimeFingerprint` и `DeploymentReceipt` не реализованы, runtime/delivery proof отсутствует. [Source-only интеграция и границы проверок](docs/development/2026-12-07-session-driver-integration.md); целевой следующий срез — [ручная server session](docs/development/NEXT-RUNTIME-SLICE.md).
+Driver поставляется в source repository, **не в production control image**: финальный control stage не копирует `infra/runtime`. Docker socket, новый service или runtime grant не добавлены. `running` описывает только process lifecycle; readiness остаётся неизвестной, source attribution — `incomplete`. `SourceSnapshot` workspace-модуля не подключён к driver; `RuntimeFingerprint` и `DeploymentReceipt` не реализованы, runtime/delivery proof отсутствует. [Source-only интеграция и границы проверок](docs/development/2026-12-07-session-driver-integration.md); целевой следующий срез — [ручная server session](docs/development/NEXT-RUNTIME-SLICE.md).
 
 Отдельная команда для локального Python 3 на Linux запускает client, SRCDS и driver fixtures последовательно, с mocks, fake processes и временными файлами:
 
@@ -60,7 +63,7 @@ Driver поставляется в source repository, **не в production contr
 pnpm run test:runtime-helpers
 ```
 
-Команда использует только Python stdlib и не запускает Docker daemon, игру, Steam или сеть. Существующий `pnpm test` и build scripts сохранены; Python требуется только для явной helper-команды. Эти source tests не устанавливают native runtime readiness.
+Команда использует только Python stdlib и не запускает Docker daemon, игру, Steam или сеть. Helper-команда остаётся отдельной от `pnpm test`; Python требуется только для её явного запуска. Root build/test/typecheck включают workspace и выполняют recursive phase последовательно. Эти source tests не устанавливают native runtime readiness.
 
 ## Целевая архитектура
 
@@ -94,6 +97,8 @@ Linux GMod client и SRCDS запланированы на компьютере 
 | Bridge ingestion: validation, provenance, receipts и preserve-only spool | [Evidence ingestion](docs/development/EVIDENCE-INGESTION.md) |
 | Foundations: 264 теста, exact minimum Node и новый production image | [Foundations evidence](docs/development/2026-12-07-foundations.md) |
 | Foundations: независимые оси review и границы публикации | [Foundations review](docs/development/2026-12-07-foundations-review.md) |
+| Source workspace: scoped capabilities, immutable snapshots и Git patch contract | [Source workspace](docs/development/SOURCE-WORKSPACE.md) |
+| Workspace integration: свежие проверки и ещё не выполненные gates | [Workspace integration](docs/development/2026-12-07-workspace-integration.md) |
 | Source-only runtime driver: interface, fencing, uncertainty и deferred control transport | [Runtime manager driver](docs/development/RUNTIME-MANAGER-DRIVER.md) |
 | Driver integration: source identity, helper checks и незавершённый review | [Session driver integration](docs/development/2026-12-07-session-driver-integration.md) |
 | Следующий ещё не реализованный срез: ручная server session из Task | [Runtime session plan](docs/development/NEXT-RUNTIME-SLICE.md) |

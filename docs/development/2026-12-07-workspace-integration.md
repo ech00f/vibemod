@@ -1,90 +1,94 @@
-# Workspace root integration preparation — 2026-12-07
+# Workspace final integration candidate — 2026-12-07
 
-Status: **provisional integration preparation; publication blocked**. The imported workspace source has three open P2 findings. Passing normal-path checks in this report do not approve that source, close those findings, or replace independent review of the eventual combined tree.
+Status: **implementation checks complete; independent combined-tree Standards/Spec review pending**. This is implementer evidence on the assembled candidate, not an independent review verdict, runtime delivery proof, publication, or acceptance.
 
-## Source identity and ownership
+## Frozen inputs and conflict ownership
 
-The integration worktree is `.worktrees/workspace-integration`, branch `feat/workspace-integration`, created from clean published main **`6c499e34b5d4fd581b1120f7b55b049428f2a84c`** after checking that both branch and path were unused. Author commit **`1143be97885168ea5eaaf84b03723940f7482f6b`** was mechanically cherry-picked as **`9a2c5eda259ea550fed50998bf952a8420c87c31`**. The unchanged package tree is **`9e3c112f1030235d2f544c25fe12a9304ba90895`**. The root-only commit identity is recorded in the local handoff after commit, avoiding a self-referential commit claim. These identities are distinct from package approval.
+A new `.worktrees/workspace-final-integration`, branch `feat/workspace-final-integration`, was created from exact clean published main `44b4b7acc41f0347e4f10f30f4f9cf64a9d664f9` (tree `9ba74b7b664e37c3e70349060043660d1d670896`) after verifying that both path and branch were absent. Root/main and the original worktrees remain unchanged. Applicable AGENTS, [architecture](../ARCHITECTURE.md), [orchestration](../AGENT-ORCHESTRATION.md), [evaluation](../EVALUATION.md), the complete [workspace contract](SOURCE-WORKSPACE.md), coordinator handoff and both separate independent package reports were read before assembly.
 
-The imported [workspace package](../../packages/workspace/package.json) and [author report](SOURCE-WORKSPACE.md) are unchanged. No authored edits were made under `packages/workspace/**` or to the author report, and the current fixer's `.worktrees/workspace` was not modified. The implementer loaded `codebase-design` and read the applicable AGENTS, [architecture](../ARCHITECTURE.md), [orchestration](../AGENT-ORCHESTRATION.md), [evaluation](../EVALUATION.md), and author workspace contracts before integration.
+Explicit cherry-picks, in order:
 
-Authored scope: root [package.json](../../package.json), [pnpm-lock.yaml](../../pnpm-lock.yaml), [Dockerfile](../../Dockerfile), new [smoke-workspace.mjs](../../scripts/smoke-workspace.mjs), and this report. The existing [.dockerignore](../../.dockerignore) needs no change: it already excludes worktrees, dependencies, distributions, validation directories, runtime data and local verification artifacts from the build context.
-
-## Root package and production policy
-
-The existing `packages/*` workspace glob already discovers `@vibemod/workspace`. The lockfile now contains its importer using the same pinned TypeScript 5.9.3, tsx 4.23.15 and Node types 26.6.11 already present in the lock. The root has a **development-only** workspace dependency so the standalone smoke resolves the actual public `@vibemod/workspace` export. It is not a dependency of control or another production caller. No external dependency version or package implementation changed.
-
-Root recursive `build`, `test` and `typecheck` include the discovered package and now specify `--workspace-concurrency=1` for the recursive phase. Existing runtime prebuild ordering remains intact. `test:smoke` appends the workspace smoke after the existing checks. `test:smoke:workspace` builds only the workspace module and runs its standalone compiled-ESM smoke; after a root build it can also be invoked directly with `node scripts/smoke-workspace.mjs`.
-
-Production policy: **deliberately include the unused module**. The production-dependencies stage already copies the workspace package metadata/source with the other packages. The Dockerfile now also copies its compiled `dist` from the build stage, avoiding an intentionally incomplete package whose export points at absent JavaScript. This preserves consistent packaging for future authorized integration; inclusion does not register a role, grant capabilities, create a workspace host, or activate a production caller. There is no fake control/runtime usage. The root development link is omitted by the production-only install. Activating the module later still needs an explicitly supplied trusted Git executable/PATH and the caller constraints below; this change does not add Git to the control image.
-
-**No Docker image build or container run was performed.** The copy policy and source/build outputs are checked statically; actual final-image content, production import behavior and execution are unverified in this preparation.
-
-## Standalone normal-path smoke
-
-The smoke imports only `openWorkspace` through the public package export, resolving compiled ESM without a TypeScript loader. It creates a real disposable Git repository with a commit and three pre-existing, canonical, pairwise disjoint source/worktree/artifact roots. The trusted fixture uses synthetic plain-text files under `src`; it contains no game source or delivered addon.
-
-Through the public interface it checks detached owned worktree materialization at the exact base SHA; scoped source read/list/search; a successful edit carrying the version returned by `read`; nonempty addition and deletion; deterministic immutable snapshots and retained earlier bytes; diff/snapshot digest agreement; reopening stored snapshot bytes with a new host; and unchanged baseline source/HEAD. It applies the generated patch with Git in a second isolated owned worktree and compares the resulting snapshot identity. A separate clean owned worktree exercises ordinary removal. Snapshot reopen demonstrates artifact readability only: no worktree ownership is adopted by the new host.
-
-Each fixture Git subprocess uses fixed argument arrays, no shell, isolated Git configuration, a 5-second kill deadline and a 256 KiB output cap. Workspace operations share a 30-second abort signal; a 45-second watchdog bounds the process. Root command wrappers add outer deadlines. On success, the smoke removes only the entire disposable fixture after checking its exact realpath, direct temporary parent, prefix and device/inode identity. On failure it preserves the fixture and prints its path. Local logs under `.vibemod/verification/workspace-integration` are retained; no historical evidence was removed.
-
-The smoke intentionally covers normal paths. It has no BOM, empty-file patch or invalid-UTF-8 filename fixture and must not be cited as coverage of those known failures. It does not fabricate role-registry or durable-adoption tests.
-
-## Caller contract retained
-
-`openWorkspace(config)` and its host are trusted infrastructure. All three roots must already exist, be canonical and disjoint; the repository must have a real HEAD. Scoped readers expose only read/list/search/diff; only a writer issued from the original host's owned-worktree capability may edit, using actual `expectedVersion` tokens (`null` for an absent file). Snapshot creation remains a trusted host operation. No source write is added to the configured repository, coordinator, control routes, or model-visible registry.
-
-Owned-worktree authority is process-local. Reopening the CAS does not adopt earlier trees. Trusted roots/Git configuration and cooperative serialization are required; POSIX path operations do not promise conditional rename against arbitrary external writers. Multi-process leases/fencing, durable recovery/adoption, authenticated role-derived grants, per-execution Task permissions, artifact authorization/retention, source contract mapping, and Task linkage remain future work. A SourceSnapshot identifies captured source; it is not a RuntimeFingerprint, DeploymentReceipt, delivered game source, acceptance receipt, or readiness proof.
-
-## Validation evidence
-
-Initial tools: host Node **v26.11.1**, pnpm **12.13.0**, Git **2.56.0**. The exact minimum executable is read-only at `/home/king/.dsh-workspaces/gmod-agent-platform/.worktrees/evidence/packages/evidence/.validation/node-v24.12.0-linux-x64/bin/node`; no download or tooling write to that worktree is needed. Before heavier commands, memory/disk were rechecked: about **2.7–3.0 GiB available RAM**, full **4 GiB swap**, **5.3 GiB home free**, **28 GiB storage free** during initial preparation. Dependencies are installed locally in this integration worktree; root `node_modules` is a real directory, never a symlink to another worktree.
-
-Both `pnpm install --lockfile-only --offline --ignore-scripts` and `pnpm install --frozen-lockfile --offline` passed. The frozen install reused **102/102** cached packages, downloaded **0**, and created this worktree's own virtual store. **No offline metadata failure occurred in this run**; the historical failure mentioned in older foundations evidence is not a result of this run. No online fallback was attempted.
-
-All root checks ran sequentially, each with `NODE_OPTIONS=--max-old-space-size=768` and an outer `timeout --signal=TERM --kill-after=10s 240s`. No heavy command overlapped another. The direct host smoke had a 60-second outer limit; the minimum-Node standalone script, including its workspace-only build, had a 90-second outer limit. The smoke itself retains its 45-second watchdog and per-operation limits.
-
-| Check | Host Node v26.11.1 | Exact minimum Node v24.12.0 |
+| Input | Candidate commit | Purpose |
 | --- | --- | --- |
-| `pnpm build` | PASS | PASS |
-| `pnpm typecheck` | PASS | PASS |
-| `pnpm test` | PASS: 278/278, zero failures/skips | PASS: 278/278, zero failures/skips |
-| Public compiled workspace smoke | PASS: direct `node scripts/smoke-workspace.mjs` | PASS: `pnpm run test:smoke:workspace` |
+| `9a2c5eda259ea550fed50998bf952a8420c87c31` | `927052c` | Original package; scoped bytes equal author `1143be97885168ea5eaaf84b03723940f7482f6b` |
+| `82505423ffb5b113cfb6e80fb1f8d454b6bf16b7` | `a700961` | Prior root preparation: serial scripts, lock importer, Docker dist, compiled smoke |
+| `7b48d0d9cd9450d522d351f6ed97f9b99e2e150e` | `0126af3` | Reviewed source-byte/raw-path repair and regressions |
 
-Each root test run includes contracts **1**, evidence **197**, jobs **29**, workspace **14**, web **13**, runtime **13**, and control **11** tests: **278 total**. These existing package suites do not cover or close the three supplied findings. SQLite's ordinary experimental notices on minimum Node were retained in the raw log.
+The integration implementer resolved the sole conflict in root [package.json](../../package.json): retain current `test:runtime-helpers` verbatim and include the prior preparation's serial recursive build/test/typecheck phases and workspace smoke. No current driver, infrastructure, runtime, jobs, evidence, contracts or application implementation was replaced. The later documentation commit identity and final complete tree are recorded after commit in the ignored coordinator handoff, avoiding a self-referential commit claim.
 
-For minimum-Node checks, the exact executable's directory was first in PATH; `pnpm exec node --version` also reported **v24.12.0**, and the smoke printed that version. pnpm 12.13.0 itself remains the same installed self-contained package-manager executable; child `node` commands and compiler shebangs use the selected PATH. The minimum Node binary's SHA-256 was **`16143bdaa79716e871d3d9b2f50ce680bca293eba7f0c3fc1d004ed2258fc839`**.
+Every tracked byte and Git executable mode under `packages/workspace/**`, plus [SOURCE-WORKSPACE.md](SOURCE-WORKSPACE.md), equals reviewed repair `7b48d0d`; package subtree `f9a11c06c77dee8db0c140ce630c3aede3e8a3cb`. Its full original review tree is `d1361746f105e26b89145c4ea702b83cf950ffe3`. Separate independent package Standards review found **0 hard breaches, 1 optional nonblocking P3** (repeated strict BOM-preserving TextDecoder options); Spec found **0 findings**, supporting closure of all three P2s. Both were static/evidence audits and did not rerun tests. No optional refactor or package edit was made here. Those package verdicts do not certify this combined tree.
+
+Authored root scope is [package.json](../../package.json), [pnpm-lock.yaml](../../pnpm-lock.yaml), [Dockerfile](../../Dockerfile), [smoke-workspace.mjs](../../scripts/smoke-workspace.mjs), focused [README](../../README.md) additions and this report. Dockerfile/lock bytes equal prior prep `8250542`. The smoke's only subsequent change updates its success message so it no longer calls the closed package findings open; its operations are unchanged. No manual-session-control, clock, evidence-export or native-context branch was imported.
+
+## Root package and production closure
+
+The existing `packages/*` workspace glob discovers `@vibemod/workspace`. Root adds only a **development dependency** for its standalone public-export smoke; no production caller depends on it. Its lock importer reuses the pinned TypeScript 5.9.3, tsx 4.23.15 and Node types 26.6.11. No external dependency version changed. Recursive build/test/typecheck phases use `--workspace-concurrency=1`; runtime prerequisite ordering is retained. `test:smoke` appends the new workspace smoke, and `test:smoke:workspace` builds that package and runs it separately.
+
+Production policy remains **include the dormant package with a complete compiled export**. The existing production-dependencies COPY provides package metadata/source; the added build-stage COPY supplies workspace `dist`. All existing contracts/runtime/jobs/evidence/control/web dist COPY targets remain present. The unchanged [.dockerignore](../../.dockerignore) excludes worktrees, dependencies, generated dist, validation and local evidence from the source context. Neither a new runtime caller nor a capability/grant/service is activated, and Git is not added to the control image.
+
+Static checks verified the complete seven-target Docker COPY closure against fresh generated outputs, public JavaScript/type export paths, production dependency declarations, the exact workspace lock importer, and absence of a workspace production dependency in control/runtime/jobs/evidence. The compiled import graph uses only existing relative dist modules, Node builtins and declared production dependencies; workspace has no third-party runtime imports or dependencies.
+
+An ignored production-copy fixture contains only the six server/package manifests and fresh dist, plus audit scripts and declared production links. It contains no copied source, tests or development tools. On **both Node versions**, actual public exports for contracts/runtime/jobs/evidence/workspace/control resolve to the fixture's compiled `dist/index.js` and import successfully; no server, collector or doctor is invoked. Workspace self-reference uses its real package exports with **no root development link**. The copied workspace smoke also passes there, exercising Git/worktree/CAS using the copied compiled export. Static graph checks rule out fallback to undeclared ancestor development dependencies. This verifies local copy/import closure, not the contents or behavior of an actual Docker image or a newly installed production dependency tree. **Docker build/run and pnpm installation were not performed.**
+
+The standalone smoke creates a synthetic disposable repository and canonical disjoint repository/worktree/artifact roots. It checks detached worktree creation at the exact base SHA; scoped read/list/search; edits with actual expectedVersion; nonempty addition/deletion; deterministic and immutable reopened snapshots; diff/snapshot identity; Git apply/check in a second isolated tree; unchanged baseline bytes/HEAD; and clean owned-worktree removal. Each fixture Git command has fixed argv, a five-second deadline and a 256 KiB output cap; workspace operations have a 30-second abort signal and the smoke a 45-second watchdog. Success cleanup verifies the entire fixture's exact realpath, temporary parent, prefix and device/inode; failure preserves it. No existing source repository or runtime data serves as a fixture.
+
+## Fresh validation method
+
+Evidence lives only in this worktree's ignored `.vibemod/verification/workspace-final-integration/`: `dependency-links.json`, `run-checks.py`, per-command JSON/logs, `summary.json`, `parity-and-production-closure.json`, host output hashes/archived dist, production-copy fixture and final identity audit. JSON records contain exact argv/cwd, wrapper argv, selected PATH, timestamps, resource samples, exit, TAP counts, log hashes and child reaping. Earlier package/prior-integration evidence was not overwritten. The old **278-test** preparation run is historical; it is not this candidate's result.
+
+No package manager command or installation ran, including offline/lockfile-only installs. Each root/package `node_modules` created here is an owned real directory with per-dependency links to already available **read-only third-party package directories** in `.worktrees/workspace-integration`; all `@vibemod/*` links point into this new checkout. Root node_modules is not a symlink. Versions were checked against each manifest before linking. Tools: host Node **26.11.1**, exact minimum **24.12.0**, Git **2.56.0**, Python **3.14.7**, TypeScript **5.9.3** (web's existing **7.0.2**), tsx **4.23.15**. Minimum binary remains read-only at `.worktrees/evidence/packages/evidence/.validation/node-v24.12.0-linux-x64/bin/node`, SHA-256 `16143bdaa79716e871d3d9b2f50ce680bca293eba7f0c3fc1d004ed2258fc839`.
+
+All seven dist directories were absent before the host build. After host checks, only this checkout's dist directories were moved into its ignored evidence after verifying exact canonical source/destination paths. All seven were absent again before the minimum-Node build. Both builds compile this checkout; no earlier worktree dist is linked or copied. Every generated output byte, including declarations/maps and web assets, is identical between the two builds.
+
+Prerequisites were rebuilt serially in this order: contracts, evidence, jobs, workspace, runtime, control, web. Strict test/source typechecks then passed for every package. Commands directly invoke the pinned local compiler/Vite or Node rather than pnpm wrappers, avoiding implicit install. For each runtime, exact command forms from the recorded package cwd are:
 
 ```sh
-# Run from this integration worktree, one command at a time.
-NODE_OPTIONS=--max-old-space-size=768 pnpm build
-NODE_OPTIONS=--max-old-space-size=768 pnpm typecheck
-NODE_OPTIONS=--max-old-space-size=768 pnpm test
-NODE_OPTIONS=--max-old-space-size=768 node scripts/smoke-workspace.mjs
-
-# Repeat the root commands with this PATH; exercise the standalone entry too.
-export PATH="/home/king/.dsh-workspaces/gmod-agent-platform/.worktrees/evidence/packages/evidence/.validation/node-v24.12.0-linux-x64/bin:$PATH"
-NODE_OPTIONS=--max-old-space-size=768 pnpm run test:smoke:workspace
+# NODE is /usr/bin/node, then the exact minimum executable above.
+# TSC is that package's node_modules/typescript/bin/tsc, falling back
+# to this checkout's root compiler for packages without their own compiler.
+"$NODE" "$TSC" -p tsconfig.json
+# Web build uses its pinned Vite instead:
+"$NODE" node_modules/vite/bin/vite.js build
+"$NODE" "$TSC" -p tsconfig.test.json
+# Web typecheck uses its pinned compiler:
+"$NODE" node_modules/typescript/bin/tsc --noEmit
+# All tests in contracts/evidence/jobs/workspace/runtime/control:
+"$NODE" --import "$CHECKOUT/node_modules/tsx/dist/loader.mjs" --test --test-concurrency=1 --test-reporter=tap test/*.test.ts
+# Web's complete test suite:
+"$NODE" --experimental-strip-types --test --test-concurrency=1 --test-reporter=tap src/*.test.ts
+# Checkout root, compiled public export with no source loader:
+"$NODE" scripts/smoke-workspace.mjs
 ```
 
-The actual execution wrappers applied the outer deadlines described above. The aggregate `test:smoke`, its existing control/foundations smoke commands, browser checks and Docker checks were not executed; only the new workspace smoke and required root suites were run.
+All **54 recorded check invocations exit 0**. Every heavier check holds the common root `.vibemod/verification/manual-control-validation.lock` via `flock -w 30`, then `timeout --signal=TERM --kill-after=3s 55s`; `NODE_OPTIONS=--max-old-space-size=768`, test concurrency **1**, selected Node first in PATH, TSX cache disabled. The launcher runs each disposable process group separately and acts as a child subreaper. **135 descendant exit records were reaped; zero process groups remained.** Maximum measured step wall time including lock acquisition was **14.488 seconds**. Fresh pre-command samples recorded **1,065,752–2,696,724 KiB MemAvailable**, **0–6,044 KiB free swap**, and **5,537,509,376–5,541,449,728 bytes free disk**; these are observations, not capacity claims.
 
-Retained ignored logs in `.vibemod/verification/workspace-integration`: `lockfile-offline.log`, `install-offline.log`, `host-build.log`, `host-typecheck.log`, `host-test.log`, `host-workspace-smoke.log`, `min-build.log`, `min-typecheck.log`, `min-test.log`, and `min-workspace-smoke.log`. The final local handoff additionally records source/tooling identities and clean Git status. The package/author-report comparison with the original author commit and `git diff --check` passed. All validation remains **provisional**, before package fixes and independent combined-tree reviews.
+## Actual results
 
-## Open blockers and next handoff
+| Check | Node 26.11.1 | Node 24.12.0 |
+| --- | --- | --- |
+| Fresh serial builds, all seven targets | PASS, all exits 0 | PASS, all exits 0 |
+| Strict source/test typechecks, all seven | PASS, all exits 0 | PASS, all exits 0 |
+| Contracts | 1/1 | 1/1 |
+| Evidence | 197/197 | 197/197 |
+| Jobs | 29/29 | 29/29 |
+| Workspace built public-export suite | 63/63 | 63/63 |
+| Runtime injected fixtures | 13/13 | 13/13 |
+| Control in-process API/store fixtures | 11/11 | 11/11 |
+| Web | 13/13 | 13/13 |
+| **Complete TypeScript test total** | **327/327** | **327/327** |
+| Direct compiled public workspace Git/worktree/CAS smoke | PASS, exit 0 | PASS, exit 0 |
+| Source-free production-copy public exports + workspace smoke | PASS, both exits 0 | PASS, both exits 0 |
 
-All three known package findings remain **open** on the mechanically imported source:
+Both complete suites have **0 failed, skipped, cancelled or todo**. Counts include nested tests. The workspace suite imports its public compiled package export and covers BOM preservation, empty-file patch transitions, malformed raw filenames, exclusions and byte/mode comparisons using Git apply/check in distinct disposable trees. This integration did not rerun historical baseline RED or adapted direct-source harnesses; their package recovery records remain separate. The normal-path standalone smoke does not supply those edge cases by itself.
 
-1. **P2 — UTF-8 BOM stripped in generated diff:** patch text loses source bytes, breaking lossless patch/materialization for BOM-bearing files.
-2. **P2 — empty-file add/delete produces an invalid hunk:** Git cannot apply the generated unified patch for those cases.
-3. **P2 — invalid-UTF-8 disk filename aliases valid U+FFFD:** lossy filename decoding can conflate distinct on-disk source identities.
+The unchanged `test:runtime-helpers` command's three Python invocations ran separately and serially under the same lock/deadline: `python3 -B -m unittest discover -s infra/runtime/client -p 'test_*.py'` (**31**), `python3 -B infra/runtime/srcds/test_guards.py` (**22**), `python3 -B -m unittest discover -s infra/runtime/manager/tests -p 'test_*.py'` (**55**). **108/108 passed**, all exits 0, using mocks/fake executables and disposable files only. The earlier 14 additional independent Spec probes were not rerun and are not added to this count.
 
-The author/fixer owns these changes and their regression coverage. This report neither fixes nor reclassifies them. Their fixes must be mechanically brought into the integration tree by its owner, followed by root validation, the smoke, affected regression suites and **independent Standards/Spec review on the exact final combined tree**. Publication and merge remain blocked until those gates are satisfied.
+## Caller limits and remaining gates
 
-Not performed: Docker image build/run, game/client/server/Steam/login/model calls, network runtime activity, live service changes, push or merge to main. Product role dispatch, durable owned-worktree recovery/adoption, external fencing, runtime delivery and game acceptance are not implemented or tested by this root preparation.
+`openWorkspace(config)` and its host are trusted infrastructure requiring existing canonical, pairwise disjoint roots and trusted Git/PATH. Readers expose read/list/search/diff; writer authority comes from the original host's owned-worktree capability and actual version tokens. Snapshots are immutable artifact operations, not runtime/deployment receipts. Ownership is process-local; reopened CAS does not adopt worktrees. External writers still require cooperative serialization; durable recovery/fencing, authenticated role-derived grants, per-execution Task permissions, artifact authorization/retention, contract mapping and Task linkage remain future work. No coordinator/control source-write route was added.
 
-## Recovery handoff
+[SOURCE-WORKSPACE.md](SOURCE-WORKSPACE.md) is the byte-frozen package report; its root-importer integration todo predates the root integration supplied here. Its caller/runtime limitations still apply. The full independent package reports remain local at `.worktrees/workspace/packages/workspace/.validation/recovery-20261207-1754/final/review-standards.md` and `review-spec.md`; the coordinator handoff binds their unchanged package identity.
 
-The preceding workspace integration implementer (`f7daafe8-70de-4b95-8e95-991da935c76f`) explicitly failed at final evidence/commit handoff after completing the preserved validation run. That handoff failure is recorded separately from the checks: this recovery pass independently reran the workspace-only compiled public smoke and narrow packaging, script-bound, parity, local-link, and whitespace checks; those checks passed. The three package P2 findings above remain open, and publication remains blocked.
+Not run: pnpm CLI build/test/typecheck/install wrappers, aggregate `test:smoke` or existing `smoke-control` (it invokes doctor), foundations/browser/Docker smokes, actual image/production installation, real doctor/host discovery, native/game/client/server/Steam/login, network/model calls, runtime/deploy, or the active manual-control/clock/evidence/native-context work. Protected listener 4310, artex-pg, runtime data and history were not touched. No private configuration/grant edits, root merge or push occurred.
 
-This recovery pass is limited to the five authored paths listed in this report. It does not modify `packages/workspace/**`, `docs/development/SOURCE-WORKSPACE.md`, the unresolved `.worktrees/workspace` fixer, other branches/worktrees, or protected runtime services. The final local commit identity and clean status are supplied in the parent handoff after commit so the commit claim is not self-referential.
+The coordinator must dispatch **fresh independent Standards and Spec review on the exact final frozen combined commit/tree**. This implementer neither dispatches those reviewers nor self-certifies combined-tree readiness. Final clean identity, scoped parity, exact command manifests and remaining limits are recorded in root `.vibemod/coordination/workspace-final-integration-handoff.md` after the local documentation commit.
