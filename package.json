@@ -10,6 +10,7 @@
     "build": "pnpm -r run build",
     "start": "pnpm --filter @vibemod/control start",
     "test": "pnpm --filter @vibemod/runtime... run build && pnpm -r --if-present run test",
+    "test:runtime-helpers": "python3 -B -m unittest discover -s infra/runtime/client -p 'test_*.py' && python3 -B infra/runtime/srcds/test_guards.py && python3 -B -m unittest discover -s infra/runtime/manager/tests -p 'test_*.py'",
     "test:smoke": "pnpm build && node scripts/smoke-control.mjs && node scripts/smoke-foundations.mjs",
     "test:browser": "pnpm build && node scripts/smoke-pagination.mjs",
     "test:docker": "docker build --target control -t vibemod-control:integration . && node scripts/smoke-docker.mjs",

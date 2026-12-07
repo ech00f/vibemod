@@ -48,7 +48,19 @@ pnpm test:docker
 
 [Native client preparation](docs/development/CLIENT-BOOTSTRAP.md) включает отдельный state volume, strict-local import, amd64/i386 hardware EGL и private nested GLX. Steam UI/login, paid app4000 install, native game launch, client realm, соединение с сервером и capture **ещё не проверены**. Ручной [owner-login wizard](infra/runtime/client/owner-login.sh) предназначен для собственного graphical terminal; credentials вводятся только в Steam window. Он не запускался агентом и не заменяет дальнейший игровой smoke.
 
-Оба helper-модуля прошли независимые Standards/Spec и combined-tree review, **31 client + 22 SRCDS fixture tests**. [Сводка интеграции, исправленных guards и границ evidence](docs/development/2026-12-07-runtime-preparation-review.md). Control пока не запускает эти helpers из Task; следующий срез — [ручная server session](docs/development/NEXT-RUNTIME-SLICE.md). Полный M0 остаётся открыт.
+Оба bootstrap helper-модуля прошли независимые Standards/Spec и combined-tree review, **31 client + 22 SRCDS fixture tests**. [Сводка интеграции, исправленных guards и границ evidence](docs/development/2026-12-07-runtime-preparation-review.md). Полный M0 остаётся открыт.
+
+В repository добавлен отдельный [runtime session driver](docs/development/RUNTIME-MANAGER-DRIVER.md) на Python stdlib: bounded lifecycle interface, trusted profiles, fresh authorization, exact container identity, persistent target lock и crash interlock. Это source-only foundation; независимый source review ещё не завершён и может потребовать follow-on fix перед публикацией. Driver не подключён к control/Tasks или браузеру: ручной server session из UI ещё нет, private control wire и runner предстоит реализовать после заморозки контракта. `python3 -B -m manager` из `infra/runtime` намеренно завершается с кодом `2`.
+
+Driver поставляется в source repository, **не в production control image**: финальный control stage не копирует `infra/runtime`. Docker socket, новый service или runtime grant не добавлены. `running` описывает только process lifecycle; readiness остаётся неизвестной, source attribution — `incomplete`. `SourceSnapshot`, `RuntimeFingerprint` и `DeploymentReceipt` не реализованы, runtime/delivery proof отсутствует. [Source-only интеграция и границы проверок](docs/development/2026-12-07-session-driver-integration.md); целевой следующий срез — [ручная server session](docs/development/NEXT-RUNTIME-SLICE.md).
+
+Отдельная команда для локального Python 3 на Linux запускает client, SRCDS и driver fixtures последовательно, с mocks, fake processes и временными файлами:
+
+```sh
+pnpm run test:runtime-helpers
+```
+
+Команда использует только Python stdlib и не запускает Docker daemon, игру, Steam или сеть. Существующий `pnpm test` и build scripts сохранены; Python требуется только для явной helper-команды. Эти source tests не устанавливают native runtime readiness.
 
 ## Целевая архитектура
 
@@ -82,6 +94,8 @@ Linux GMod client и SRCDS запланированы на компьютере 
 | Bridge ingestion: validation, provenance, receipts и preserve-only spool | [Evidence ingestion](docs/development/EVIDENCE-INGESTION.md) |
 | Foundations: 264 теста, exact minimum Node и новый production image | [Foundations evidence](docs/development/2026-12-07-foundations.md) |
 | Foundations: независимые оси review и границы публикации | [Foundations review](docs/development/2026-12-07-foundations-review.md) |
+| Source-only runtime driver: interface, fencing, uncertainty и deferred control transport | [Runtime manager driver](docs/development/RUNTIME-MANAGER-DRIVER.md) |
+| Driver integration: source identity, helper checks и незавершённый review | [Session driver integration](docs/development/2026-12-07-session-driver-integration.md) |
 | Следующий ещё не реализованный срез: ручная server session из Task | [Runtime session plan](docs/development/NEXT-RUNTIME-SLICE.md) |
 | Исходные ответы и обязательные требования | [Требования владельца](docs/REQUIREMENTS.md) |
 | Сценарии, аудитория и состав продукта | [Концепция](docs/PRODUCT.md) |
