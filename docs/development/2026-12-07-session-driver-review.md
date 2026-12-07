@@ -1,6 +1,6 @@
 # Runtime session driver: независимая проверка
 
-Дата: 2026-12-07. **Draft: исправление P2 перенесено; публикация закрыта до независимой проверки финального integrated tree.** Этот record не объявляет модуль принятым, manual session работающей или runtime готовым. Выполненные проверки относятся только к явно указанным snapshots.
+Дата: 2026-12-07. **Финальная source-only проверка: Standards READY, Spec READY; исходный P2 закрыт.** Обе независимые reviewer sessions проверили exact integrated snapshot `68b67da8e5278f979cbacec1d898335b92aa0932` относительно published baseline `6c499e34b5d4fd581b1120f7b55b049428f2a84c`. Runtime/manual-session/delivery acceptance остаётся неполной. Эта завершающая правка README и двух evidence records меняет только документацию, не source, tests, interface или packaging.
 
 ## Идентичности
 
@@ -35,7 +35,33 @@ Spec дополнительно выполнил десять public-interface p
 
 Координатор механически перенёс неизменённый fix как `8c06d08` поверх `963d19c`. Интегратор root preparation прервался после создания своего commit; координатор прочитал существующий commit и report, сохранив source и результаты. Source coordinator не исправлял. Прежние counts 104/AST16 в integration record относятся к исходному `6b24bb7` и не выдаются за повторный прогон исправленного tree.
 
-Окончательное принятие требует новой immutable identity, независимых Standards и Spec verdicts на полном final diff относительно published baseline, closure исходного P2 и root integration, актуальной helper-suite count и source parity. Только после этого draft может стать завершённым review record. Результаты старого snapshot автоматически на исправленный tree не переносятся.
+## Финальные независимые оси
+
+Проверенный immutable HEAD — `68b67da8e5278f979cbacec1d898335b92aa0932`; baseline и merge-base — `6c499e34b5d4fd581b1120f7b55b049428f2a84c`. Обе sessions заново прочитали полный `git diff 6c499e34b5d4fd581b1120f7b55b049428f2a84c...HEAD`: **12 файлов, +1992/-1**, commits `9a56d80`, `963d19c`, `8c06d08`, `68b67da`. Прежние verdicts автоматически не переносились. Первоначальные pending/draft формулировки в этом snapshot не объявляли approval заранее; текущая документационная правка записывает полученный результат.
+
+| Ось | Verdict на `68b67da` | Подтверждённые findings |
+| --- | --- | --- |
+| Standards, независимая финальная session | **READY** | P1 **0**, P2 **0**, P3 **0**; documented-standard/material-smell findings **0** |
+| Spec, отдельная независимая финальная session | **READY** | P1 **0**, P2 **0**, P3 **0**; исходный P2 **CLOSED** |
+
+Spec независимо написал public-interface probes, сохраняя известную exact identity и persistent locks при повторном создании driver/adapter. Четыре retired/destroyed replay cases дали **4/4 ожидаемых failures** на исходных exact Git blobs `6b24bb7` и **4/4 passed** на финальном source через обе adapter implementation. После retirement/внешнего удаления старый ID остаётся absent без второго create/start; новая session/instance допускается. Отдельные probes проверили journal-recovered известный ID после прерывания manager, running idempotence, persistent inode, retained unknown create/start, literal-True/stale grants, separate retirement authorization и сохранность reused-name collision. Полный независимый дополнительный набор — **14/14 passed**.
+
+Обе оси независимо и последовательно выполнили текущие public suites с Python `3.14.7`, `-B`, без pnpm/install или Docker daemon:
+
+| Проверка | Standards | Spec |
+| --- | --- | --- |
+| Client helper fixtures | **31/31 passed** | **31/31 passed** |
+| SRCDS guards | **22/22 passed** | **22/22 passed** |
+| Driver fixtures, обе adapter implementation | **55/55 passed** | **55/55 passed** |
+| Текущий helper total | **108/108 passed** | **108/108 passed** |
+| Python AST | **16/16** | **16/16** |
+| Паритет repair source | **8/8 paths и Git modes** равны exact `d55ab3b` | **8/8 paths и Git modes** равны exact `d55ab3b` |
+| Local documentation links до этой завершающей правки | **64/64** | **64/64** |
+| Final source status / diff checks | **clean / passed** | **clean / passed** |
+
+Каждая ось подтвердила сохранность девяти прежних root scripts и остальных manifest fields/dependencies, lockfile/workspace config/Dockerfile/Compose и девяти существующих client/SRCDS Python files относительно baseline. Disabled runner по-прежнему не реализует manual session; production control image не включает driver. Исторические **104** tests в [initial integration record](2026-12-07-session-driver-integration.md) не выдаются за актуальные **108**.
+
+Подробные reports и raw evidence лежат в ignored локальных directories `.vibemod/verification/review-session-driver-final-standards/` (`report.md`, suite/static results, exact diff) и `.vibemod/verification/review-session-driver-final-spec/` (`SPEC-REVIEW.md`, independently authored probes, RED/GREEN logs, identity/check results, exact diff). Они не входят в публикуемый source package; этот record сохраняет проверенные identities, outcomes и limits. Reviewer source не меняли; их jobs завершены. Git publication/deployment не являются результатами этих reviews.
 
 ## Область и не выполненные проверки
 

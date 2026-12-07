@@ -1,6 +1,6 @@
 # Runtime session driver: изолированная source-only интеграция
 
-Дата: 2026-12-07. Статус: подготовлен foundation для последующей последовательной интеграции; **не является approval driver-модуля или runtime acceptance**. Независимые source reviews ведутся отдельно; их verdicts здесь не предполагаются. Review может потребовать follow-on fix и повторную проверку до публикации.
+Дата: 2026-12-07. Исторический record первоначальной root preparation на driver `6b24bb7`; приведённые ниже **104 tests и hashes относятся к этому исходному snapshot**. После P2 repair выполнена новая независимая проверка полного integrated tree `68b67da8e5278f979cbacec1d898335b92aa0932`: Standards **READY**, Spec **READY**, исходный P2 закрыт, актуальные helper suites **108/108 passed**. Точные identities, независимые дополнительные probes и ограничения — в [final review record](2026-12-07-session-driver-review.md). Это source-only approval, не runtime acceptance.
 
 ## Исходная версия и ownership
 
@@ -87,4 +87,4 @@ SHA-256 вычислены по файлам integration worktree и сравн�
 
 Docker daemon/game/Steam/account/doctor/probes/image build/volumes/network/runtime operations не выполнялись. Protected live `vibemod-control-1` и `artex-pg` этой работой не инспектировались и не изменялись; реальные runtime resources и исторические spools не затрагивались. Синтетические files/processes не являются native evidence. S-02, client realm, loaded map, bridge heartbeat, Lua assertions, capture/GPU, game input и delivery этой работой не проверены.
 
-Независимые Standards/Spec source verdicts и возможные fixes ещё нужно получить и привязать к точному review tree. Затем coordinator может поручить последовательное объединение с workspace/root delta и combined-tree review. Настоящий runner допускается только после заморозки private control wire и отдельной проверки packaging/grants. Эта source-only интеграция не завершает manual session, M0 или публикацию.
+Финальные независимые Standards/Spec source verdicts получены после repair и привязаны к `68b67da8e5278f979cbacec1d898335b92aa0932` в [review record](2026-12-07-session-driver-review.md). Workspace/root delta остаётся отдельно; его последующее объединение требует новой combined-tree проверки. Настоящий runner допускается только после заморозки private control wire и отдельной проверки packaging/grants. Эта source-only интеграция не завершает manual session, M0 или deployment; Git publication — отдельное действие coordinator.
