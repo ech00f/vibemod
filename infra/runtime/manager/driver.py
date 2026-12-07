@@ -522,6 +522,8 @@ class RuntimeDriver:
                         return observation  # A generation is never restarted after exit.
                     owned = observation.identity
                     if observation.state == 'absent':
+                        if owned is not None:
+                            return observation  # A known exact ID is never replaced.
                         self._adapter.preflight(profile, budget)
                         holder = []
                         self._effect('create', profile, claim, None, journal, budget,

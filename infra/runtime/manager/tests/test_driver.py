@@ -163,6 +163,50 @@ class LifecycleContract:
         self.assertEqual(result.state, 'stopped')
         self.assertEqual(len(self.calls('start')), 1)
 
+    def test_retired_generation_cannot_be_recreated_after_driver_restart(self):
+        started = self.driver.start('dev-server', CLAIM)
+        self.assertEqual(started.state, 'running')
+        stopped = self.driver.stop('dev-server', CLAIM, started.identity)
+        self.assertEqual(stopped.state, 'stopped')
+        retired = self.driver.stop('dev-server', CLAIM, started.identity, retire=True)
+        self.assertEqual(retired.state, 'absent')
+        self.assertTrue(retired.resource_clear)
+        for _ in range(2):
+            replay = self.new_driver().start('dev-server', CLAIM, started.identity)
+            self.assertEqual(replay.state, 'absent')
+            self.assertEqual(replay.identity, started.identity)
+            self.assertTrue(replay.resource_clear)
+            self.assertIsNone(replay.uncertainty)
+        self.assertEqual(len(self.calls('create')), 1)
+        self.assertEqual(len(self.calls('start')), 1)
+        fresh_claim = replace(CLAIM, session_id=NEXT.session_id, instance_id=NEXT.instance_id)
+        fresh = self.new_driver().start('dev-server', fresh_claim)
+        self.assertEqual(fresh.state, 'running')
+        self.assertEqual(fresh.identity.claim, fresh_claim)
+        self.assertNotEqual(fresh.identity.container_id, started.identity.container_id)
+
+    def test_destroyed_known_generation_cannot_be_recreated_after_driver_restart(self):
+        self.permissions = lambda request: request.phase != 'start'
+        created = self.driver.start('dev-server', CLAIM)
+        self.assertEqual(created.state, 'denied')
+        self.assertIsNotNone(created.identity)
+        # Arrange external destruction of the known, never-started exact ID.
+        if self.docker:
+            state = self.state()
+            del state['containers'][created.identity.container_id]
+            self.save(state)
+        else:
+            del self.adapter.containers[created.identity.container_id]
+        self.permissions = lambda request: True
+        for _ in range(2):
+            replay = self.new_driver().start('dev-server', CLAIM, created.identity)
+            self.assertEqual(replay.state, 'absent')
+            self.assertEqual(replay.identity, created.identity)
+            self.assertTrue(replay.resource_clear)
+            self.assertIsNone(replay.uncertainty)
+        self.assertEqual(len(self.calls('create')), 1)
+        self.assertEqual(self.calls('start'), [])
+
     def test_overlap_requires_explicit_old_generation_retirement(self):
         started = self.driver.start('dev-server', CLAIM)
         self.assertEqual(self.driver.start('dev-server', NEXT).state, 'conflict')
