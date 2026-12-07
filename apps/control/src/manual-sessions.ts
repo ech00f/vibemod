@@ -329,7 +329,7 @@ export class ManualSessions {
     return { projectId: s.project_id, taskId: s.task_id, targetId: s.target_id, instanceId: s.instance_generation };
   }
   evidence(id: string, after = 0, limit: number = L.page): ManualSessionEvidenceResponse {
-    id = parseUuid(id); sessionInteger(after, 'after', 0); sessionInteger(limit, 'limit', 1, L.page);
+    id = parseUuid(id); sessionInteger(after, 'after', 0, Number.MAX_SAFE_INTEGER); sessionInteger(limit, 'limit', 1, L.page);
     const context = this.#context(this.#saved(id));
     return { events: this.#evidence.queryEvents({ projectId: context.projectId, taskId: context.taskId!, targetId: context.targetId, instanceId: context.instanceId, afterId: after, limit }) };
   }

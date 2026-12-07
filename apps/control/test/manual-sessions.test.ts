@@ -199,28 +199,50 @@ test('evidence ingests outside session transaction using only saved trusted cont
   const f = await sessionFixture();
   try {
     await f.create(); const execution = await f.claim();
-    const raw = { schema_version: 1, bridge_session: '1796590000-12345-1', delivery: 'best_effort', batch_seq: 1, dropped: { spool_full: 2 }, events: [{
-      schema_version: 1, id: '1796590000-12345-1:1', bridge_session: '1796590000-12345-1', seq: 1,
+    const raw = { schema_version: 1, bridge_session: '1796590000-12345-1', delivery: 'best_effort', batch_seq: 1, dropped: { spool_full: 2 }, events: [1, 2].map(seq => ({
+      schema_version: 1, id: `1796590000-12345-1:${seq}`, bridge_session: '1796590000-12345-1', seq,
       source: 'server.OnLuaError', realm: 'server', kind: 'lua_error', observed_at: 1796590000, received_at: 1796590000,
       bridge_revision: 'test-bridge', project_id: 'spoof-project', task_id: 'spoof-task', target_id: 'spoof-target',
       instance_generation: 'spoof-instance', source_revision: 'unreviewed-marker',
-      payload: { message: 'observed error', stack: [], stack_empty: true, stack_truncated: false, message_truncated: false, reported_realm: 'server' },
-    }] };
+      payload: { message: `observed error ${seq}`, stack: [], stack_empty: true, stack_truncated: false, message_truncated: false, reported_realm: 'server' },
+    })) };
     const spoof = { claim: execution.claim, batch_base64: Buffer.from(JSON.stringify(raw)).toString('base64') };
     assert.equal((await f.manager('ingest', spoof)).status, 400);
-    Object.assign(raw.events[0]!, { project_id: f.project.id, task_id: f.task.id, target_id: f.profile.target_id, instance_generation: execution.claim.instance_id });
+    for (const event of raw.events) Object.assign(event, { project_id: f.project.id, task_id: f.task.id, target_id: f.profile.target_id, instance_generation: execution.claim.instance_id });
     const input = { claim: execution.claim, batch_base64: Buffer.from(JSON.stringify(raw)).toString('base64') };
     const accepted = await f.manager('ingest', input); assert.equal(accepted.status, 200, JSON.stringify(accepted.body)); assert.equal(accepted.body.status, 'accepted');
     const receipt = accepted.body.receipt;
+    assert.equal(receipt.insertedEvents, 2);
     assert.deepEqual(receipt.namespace, { projectId: f.project.id, targetId: f.profile.target_id, instanceId: execution.claim.instance_id });
     assert.deepEqual(receipt.attribution, { taskId: f.task.id }); assert.ok(receipt.issues.some((i: any) => i.kind === 'unverified_context'));
     await f.reopen(); const duplicate = await f.manager('ingest', input); assert.equal(duplicate.body.status, 'duplicate'); assert.deepEqual(duplicate.body.receipt, receipt);
-    const evidence = await f.browser(`/api/manual-sessions/${execution.session.id}/evidence?after=0&limit=1`);
-    assert.equal(evidence.json().events.length, 1); assert.equal(evidence.json().events[0].provenance, 'server_observation'); assert.equal(evidence.json().events[0].event.project_id, f.project.id); assert.equal(evidence.json().events[0].event.source_revision, 'unreviewed-marker');
+    const evidenceUrl = `/api/manual-sessions/${execution.session.id}/evidence`;
+    const evidence = await f.browser(`${evidenceUrl}?after=0&limit=1`);
+    assert.equal(evidence.statusCode, 200);
+    const firstPage = evidence.json();
+    assert.deepEqual(Object.keys(firstPage), ['events']); assert.equal(firstPage.events.length, 1);
+    const first = firstPage.events[0];
+    assert.equal(typeof first.recordId, 'number'); assert.ok(Number.isSafeInteger(first.recordId) && first.recordId > 0);
+    assert.equal(first.provenance, 'server_observation'); assert.deepEqual(first.event, raw.events[0]);
+    const next = await f.browser(`${evidenceUrl}?after=${first.recordId}&limit=1`);
+    assert.equal(next.statusCode, 200);
+    const secondPage = next.json();
+    assert.deepEqual(Object.keys(secondPage), ['events']); assert.equal(secondPage.events.length, 1);
+    const second = secondPage.events[0];
+    assert.equal(typeof second.recordId, 'number'); assert.ok(Number.isSafeInteger(second.recordId) && second.recordId > first.recordId);
+    assert.deepEqual(second.event, raw.events[1]);
+    const exhausted = await f.browser(`${evidenceUrl}?after=${second.recordId}&limit=1`);
+    assert.equal(exhausted.statusCode, 200); assert.deepEqual(exhausted.json(), { events: [] });
+    for (const after of ['9007199254740992', '-1', '0.5', 'NaN', 'Infinity', randomUUID(), '1e0', '00000000000000000']) {
+      assert.equal((await f.browser(`${evidenceUrl}?after=${after}&limit=1`)).statusCode, 400);
+    }
     assert.equal((await f.manager('ingest', { ...input, project_id: randomUUID() })).status, 400);
     const conflict = structuredClone(raw); conflict.events[0]!.payload.message = 'changed';
     assert.equal((await f.manager('ingest', { claim: execution.claim, batch_base64: Buffer.from(JSON.stringify(conflict)).toString('base64') })).status, 409);
     assert.equal(f.store.getTask(f.task.id).status, 'draft');
+    const maximum = await f.browser(`${evidenceUrl}?after=9007199254740991&limit=1`);
+    assert.equal(maximum.statusCode, 200, 'maximum safe evidence cursor must return HTTP 200');
+    assert.deepEqual(maximum.json(), { events: [] });
   } finally { await f.close(); }
 });
 

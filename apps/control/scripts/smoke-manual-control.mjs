@@ -192,6 +192,10 @@ await test('compiled configured control uses actual private UDS, WAL, exact owne
     assert.equal(secondPage.events.length, 1); assert.ok(secondPage.events[0].recordId > record.recordId);
     assert.deepEqual(secondPage.events[0].event, raw.events[1]);
     assert.deepEqual(expect(await browser(`${evidenceUrl}?after=${secondPage.events[0].recordId}&limit=1`), 200), { events: [] });
+    const maximum = await browser(`${evidenceUrl}?after=9007199254740991&limit=1`);
+    assert.equal(maximum.status, 200, 'maximum safe evidence cursor must return HTTP 200');
+    assert.deepEqual(maximum.body, { events: [] });
+    expect(await browser(`${evidenceUrl}?after=9007199254740992&limit=1`), 400);
     expect(await browser(`${evidenceUrl}?after=${randomUUID()}`), 400);
     const nextInput = { request_id: randomUUID(), profile_id: profile.profile_id, expected_version: created.task.version };
     const next = expect(await browser(base, 'POST', nextInput), 201);
