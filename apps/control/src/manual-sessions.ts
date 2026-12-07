@@ -41,13 +41,14 @@ export class ManualSessions {
   readonly #profiles: Profile[];
   readonly #clock: () => number;
   readonly #hooks: Hooks;
+  #observedNow: number | null = null;
   constructor(db: DatabaseSync, options: ManualSessionsOptions, hooks: Hooks) {
     if (!Array.isArray(options.profiles) || options.profiles.length < 1 || options.profiles.length > L.profiles) throw new ValidationError('Configure 1..64 profiles');
     this.#profiles = options.profiles.map(parseManualProfile);
     if (new Set(this.#profiles.map(p => p.profile_id)).size !== this.#profiles.length) throw new ValidationError('Duplicate profile_id');
     this.#db = db; this.#clock = options.clock ?? Date.now; this.#hooks = hooks;
     this.#jobs = new DurableJobs(db, { kinds: ['manual.server-session'],
-      clock: () => Math.max(this.#clock(), Number(this.#db.prepare('SELECT last_now FROM manual_sessions_meta WHERE id = 1').get()?.last_now ?? 0)),
+      clock: () => this.#now(),
       max_jobs: L.sessions, max_concurrency: 1 });
     this.#evidence = createEvidenceStore(db, { now: this.#clock });
     this.#db.exec(`
@@ -68,18 +69,21 @@ export class ManualSessions {
   }
   #transaction<T>(work: () => T): T {
     this.#db.exec('BEGIN IMMEDIATE');
+    this.#observedNow = 0;
     try { const result = work(); this.#db.exec('COMMIT'); return result; }
     catch (error) {
-      const observed = Number(this.#db.prepare('SELECT last_now FROM manual_sessions_meta WHERE id = 1').get()!.last_now);
+      const observed = Math.max(this.#observedNow, Number(this.#db.prepare('SELECT last_now FROM manual_sessions_meta WHERE id = 1').get()!.last_now));
       if (this.#db.isTransaction) this.#db.exec('ROLLBACK');
       this.#db.prepare('UPDATE manual_sessions_meta SET last_now = max(last_now, ?) WHERE id = 1').run(observed);
       throw error;
-    }
+    } finally { this.#observedNow = null; }
   }
   #now(): number {
     const sample = sessionInteger(this.#clock(), 'clock', 0, 8_640_000_000_000_000 - L.durationMs);
     const previous = Number(this.#db.prepare('SELECT last_now FROM manual_sessions_meta WHERE id = 1').get()!.last_now);
-    const now = Math.max(sample, previous);
+    const now = Math.max(sample, previous, this.#observedNow ?? 0);
+    // Jobs samples inside its own savepoints; rejection can roll those writes back.
+    if (this.#observedNow !== null) this.#observedNow = now;
     this.#db.prepare('UPDATE manual_sessions_meta SET last_now = ? WHERE id = 1').run(now);
     return now;
   }
@@ -126,8 +130,9 @@ export class ManualSessions {
     if (job.status === 'cancelled') saved.session.stopped_at = new Date(now).toISOString();
     this.#changed(saved, 'stop_requested', now);
   }
-  #refresh(now: number): void {
+  #refresh(now: number): number {
     this.#jobs.reconcile({ limit: L.page });
+    now = Math.max(now, this.#observedNow ?? 0);
     const rows = this.#db.prepare('SELECT data FROM manual_sessions WHERE terminal = 0 ORDER BY id LIMIT ?').all(L.sessions);
     for (const row of rows) {
       const saved = JSON.parse(String(row.data)) as Saved;
@@ -135,6 +140,7 @@ export class ManualSessions {
       if (job.status === 'reconciling' && saved.session.desired_state === 'running') this.#stop(saved, 'lease_expired', now);
       else if (Date.parse(saved.session.deadline_at) <= now) this.#stop(saved, 'deadline', now);
     }
+    return Math.max(now, this.#observedNow ?? 0);
   }
   profiles(projectId: string): Profile[] {
     projectId = parseUuid(projectId, 'project_id');
@@ -221,7 +227,7 @@ export class ManualSessions {
   claim(managerId: string): Execution | null {
     managerId = parseUuid(managerId, 'manager_id');
     return this.#transaction(() => {
-      const now = this.#now(); this.#refresh(now);
+      const now = this.#refresh(this.#now());
       const active = (['leased', 'cancelling', 'reconciling'] as const)
         .map(status => this.#jobs.list({ status, limit: 1 })[0]).find(job => job !== undefined);
       if (active) {
@@ -248,7 +254,7 @@ export class ManualSessions {
   authorize(managerId: string, input: unknown): { authorized: true; effect_deadline: string | null } {
     const value = parseManualAuthorize(input); managerId = parseUuid(managerId, 'manager_id');
     return this.#transaction(() => {
-      const now = this.#now(); this.#refresh(now);
+      const now = this.#refresh(this.#now());
       const saved = this.#match(value.claim, managerId, true, value.action !== 'start'); const job = this.#job(saved);
       if (value.profile_id !== saved.profile.profile_id || value.target_id !== saved.profile.target_id) denied('Authorization profile or target does not match the saved session');
       this.#identity(saved, value.identity);
@@ -272,8 +278,8 @@ export class ManualSessions {
   report(managerId: string, input: unknown): Execution {
     const value = parseManualReport(input); managerId = parseUuid(managerId, 'manager_id');
     return this.#transaction(() => this.#receipt(value.request_id, ['report', managerId, value], () => {
-      const now = this.#now(); this.#refresh(now);
-      const saved = this.#match(value.claim, managerId, true); this.#version(saved, value.expected_version); this.#identity(saved, value.identity);
+      const now = this.#refresh(this.#now());
+      const saved = this.#match(value.claim, managerId); this.#version(saved, value.expected_version); this.#identity(saved, value.identity);
       if (value.observation.server_heartbeat_at !== null && Date.parse(value.observation.server_heartbeat_at) > now) throw new ValidationError('Server heartbeat cannot be in the future');
       if (value.observation.state === 'running' && value.identity === null) denied('Running requires an exact owned identity');
       if (value.identity !== null) {
@@ -292,7 +298,7 @@ export class ManualSessions {
   stopped(managerId: string, input: unknown): { session: Session } {
     const value = parseManualStopped(input); managerId = parseUuid(managerId, 'manager_id');
     return this.#transaction(() => this.#receipt(value.request_id, ['stopped', managerId, value], () => {
-      const now = this.#now(); this.#refresh(now);
+      const now = this.#refresh(this.#now());
       const saved = this.#match(value.claim, managerId, true); this.#version(saved, value.expected_version); this.#identity(saved, value.attestation.identity);
       if (saved.session.desired_state !== 'stopped') denied('A start report cannot finish a long-lived session job');
       const age = now - Date.parse(value.attestation.checked_at);
