@@ -23,8 +23,14 @@ export async function walk(context: Context, path = '.', options?: OperationOpti
     const stat = await lstat(absolute, { bigint: true });
     if (stat.isSymbolicLink()) throw new WorkspaceError('UNSAFE_PATH', 'Symbolic links are not source paths');
     if (stat.isDirectory()) {
-      const directory = await opendir(absolute);
-      for await (const entry of directory) await visit(path === '.' ? entry.name : `${path}/${entry.name}`);
+      // Latin-1 preserves entry bytes until strict UTF-8 validation, avoiding replacement-name aliases.
+      const directory = await opendir(absolute, { encoding: 'latin1' });
+      for await (const entry of directory) {
+        let name: string;
+        try { name = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(entry.name, 'latin1')); }
+        catch { throw new WorkspaceError('UNSUPPORTED', 'Source directory entry names must be UTF-8'); }
+        await visit(path === '.' ? name : `${path}/${name}`);
+      }
     } else {
       if (!stat.isFile()) throw new WorkspaceError('UNSAFE_PATH', 'Only regular source files are supported');
       if (!all && !scope.some((prefix) => under(path, prefix))) return;
@@ -61,7 +67,7 @@ export async function baseTree(context: Context, baseSha: string, options?: Oper
   await checkRoot(context.root);
   const output = await git(context.root.path, { kind: 'tree', sha: baseSha }, context.limits, options);
   let text: string;
-  try { text = new TextDecoder('utf-8', { fatal: true }).decode(output); }
+  try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(output); }
   catch { throw new WorkspaceError('UNSUPPORTED', 'Git source paths must be UTF-8'); }
   const files: CapturedFile[] = [];
   const omitted: string[] = [];
@@ -105,7 +111,7 @@ export function identities(files: readonly CapturedFile[], changes: readonly Sou
 }
 function text(bytes: Buffer): string | undefined {
   if (bytes.includes(0)) return undefined;
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return undefined; }
+  try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { return undefined; }
 }
 function lines(content: string): string[] {
   if (!content) return [];
@@ -132,7 +138,7 @@ export function patchFor(changes: readonly SourceChange[], before: readonly Capt
     if (!change.before) append(`new file mode ${change.after!.mode}\n`);
     else if (!change.after) append(`deleted file mode ${change.before.mode}\n`);
     else if (change.before.mode !== change.after.mode) append(`old mode ${change.before.mode}\nnew mode ${change.after.mode}\n`);
-    if (change.before?.digest === change.after?.digest) continue;
+    if (a.equals(b)) continue;
     const aText = text(a); const bText = text(b);
     if (aText === undefined || bText === undefined) { append('Binary files differ\n'); continue; }
     const aLines = lines(aText); const bLines = lines(bText);
