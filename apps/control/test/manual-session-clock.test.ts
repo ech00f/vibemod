@@ -160,20 +160,49 @@ test('invalid initial and Jobs clock samples fail closed without poisoning live 
   } finally { f.close(); }
 });
 
-test('expired ownership denies fresh reports at the current version while preserving historical report replay', () => {
+test('reconciling cleanup reports preserve the expired lease and held slot until terminal replacement', () => {
   const f = clockFixture();
   try {
+    const base = f.clock.now;
     let execution = f.start(); const acceptedInput = f.report(execution);
     execution = f.sessions.report(f.manager, acceptedInput);
-    f.clock.now = Date.parse(execution.session.lease_deadline!) + 1;
+    const second = f.create(); const leaseDeadline = execution.session.lease_deadline;
+    f.clock.now = Date.parse(leaseDeadline!) + 1;
     const expired = f.sessions.poll(f.manager, execution.claim);
     assert.equal(expired.session.job_status, 'reconciling');
+    assert.equal(expired.session.lease_deadline, leaseDeadline);
     assert.deepEqual(f.sessions.report(f.manager, acceptedInput), execution, 'receipt replay describes the historical accepted report');
+    f.clock.now += 2_000; const cleanupTime = f.clock.now;
+    const cleanupReport = { ...f.report(expired), observation: { state: 'unknown', map: null, server_heartbeat_at: null, ready_files: 1, dropped_events: 0 } };
+    const reported = f.sessions.report(f.manager, cleanupReport);
+    assert.equal(reported.session.version, expired.session.version + 1);
+    assert.equal(reported.session.observation!.state, 'unknown');
+    assert.equal(reported.session.observation!.ready_files, 1);
+    assert.equal(reported.session.observation!.reported_at, new Date(cleanupTime).toISOString());
+    assert.equal(reported.session.job_status, 'reconciling'); assert.equal(reported.session.desired_state, 'stopped');
+    assert.equal(reported.session.lease_deadline, leaseDeadline, 'cleanup reporting must not extend or revive the expired lease');
+    assert.deepEqual(reported.claim, execution.claim); assert.deepEqual(reported.identity, execution.identity);
+    assert.equal(reported.action, 'reconcile'); assert.equal(reported.effect_deadline, null);
+    f.clock.now = base; f.reopen();
+    const current = f.sessions.poll(f.manager, execution.claim);
+    assert.deepEqual(current, reported, 'cleanup observation and expired ownership survive backward clock and WAL reopen');
+    assert.throws(() => f.sessions.authorize(f.manager, authorization(current)));
+    assert.throws(() => f.sessions.ingest(f.manager, batch(current, 1)));
+    assert.deepEqual(f.sessions.claim(randomUUID())!.claim, current.claim, 'host/game remains held by the old attempt');
+    assert.equal(f.sessions.get(second.session.id).job_status, 'queued');
+    const terminal = f.sessions.stopped(f.manager, cleanup(current, cleanupTime)).session;
+    assert.equal(terminal.job_status, 'cancelled');
+    const next = f.sessions.claim(f.manager)!;
+    assert.equal(next.session.id, second.session.id); assert.notEqual(next.claim.fencing_token, current.claim.fencing_token);
     const events = f.store.listEvents(f.task.id);
-    assert.throws(() => f.sessions.report(f.manager, f.report(expired)), 'expired ownership cannot publish a fresh report');
+    assert.throws(() => f.sessions.report(f.manager, { ...f.report(current), expected_version: terminal.version }), 'fresh old report rejects even at the terminal version');
+    assert.throws(() => f.sessions.ingest(f.manager, batch(current, 1)));
+    assert.throws(() => f.sessions.authorize(f.manager, authorization(current)));
+    assert.throws(() => f.sessions.stopped(f.manager, { ...cleanup(current, cleanupTime), expected_version: terminal.version }), 'fresh old release cannot affect the replacement');
+    assert.deepEqual(f.sessions.report(f.manager, acceptedInput), execution);
+    assert.deepEqual(f.sessions.report(f.manager, cleanupReport), reported, 'cleanup receipt replay remains historical after replacement');
     assert.deepEqual(f.store.listEvents(f.task.id), events);
-    assert.throws(() => f.sessions.ingest(f.manager, batch(expired, 1)));
-    f.sessions.stopped(f.manager, cleanup(expired, f.clock.now));
+    assert.deepEqual(f.sessions.poll(f.manager, next.claim), next);
   } finally { f.close(); }
 });
 

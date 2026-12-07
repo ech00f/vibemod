@@ -279,7 +279,7 @@ export class ManualSessions {
     const value = parseManualReport(input); managerId = parseUuid(managerId, 'manager_id');
     return this.#transaction(() => this.#receipt(value.request_id, ['report', managerId, value], () => {
       const now = this.#refresh(this.#now());
-      const saved = this.#match(value.claim, managerId); this.#version(saved, value.expected_version); this.#identity(saved, value.identity);
+      const saved = this.#match(value.claim, managerId, true); this.#version(saved, value.expected_version); this.#identity(saved, value.identity);
       if (value.observation.server_heartbeat_at !== null && Date.parse(value.observation.server_heartbeat_at) > now) throw new ValidationError('Server heartbeat cannot be in the future');
       if (value.observation.state === 'running' && value.identity === null) denied('Running requires an exact owned identity');
       if (value.identity !== null) {
