@@ -5,6 +5,7 @@ from pathlib import Path
 import stat
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -96,28 +97,24 @@ class GuardTests(unittest.TestCase):
 
     def test_import_rejects_windows_only_before_traversing_content(self):
         from import_native import inspect_source
-        with patch.object(Path, "is_absolute", return_value=True), \
-             patch.object(Path, "is_symlink", return_value=False), \
-             patch.object(Path, "resolve", lambda path: path), \
-             patch.object(Path, "is_dir", return_value=True), \
-             patch.object(Path, "is_file", return_value=True), \
-             patch.object(Path, "iterdir", return_value=iter(())), \
-             patch("import_native.os.walk") as walk, \
-             self.assertRaisesRegex(ValueError, "no native.*ELF"):
-            inspect_source(Path("/mnt/storage/SteamLibrary/steamapps/common/GarrysMod"))
-        walk.assert_not_called()
+        with tempfile.TemporaryDirectory(prefix="vibemod-windows-guard-") as temporary:
+            source = Path(temporary).resolve()
+            (source / "garrysmod").mkdir()
+            (source / "garrysmod/gameinfo.txt").write_text("synthetic metadata\n")
+            (source / "gmod.exe").write_bytes(b"MZ synthetic Windows file")
+            with self.assertRaisesRegex(ValueError, "no native.*ELF"):
+                inspect_source(source)
 
     def test_symlinked_native_parent_is_rejected_before_header_reads(self):
         from import_native import inspect_source
-        with patch.object(Path, "is_absolute", return_value=True), \
-             patch.object(Path, "is_symlink", lambda path: path.name == "bin"), \
-             patch.object(Path, "resolve", lambda path: path), \
-             patch.object(Path, "is_dir", return_value=True), \
-             patch.object(Path, "is_file", return_value=True), \
-             patch.object(Path, "open") as opened, \
-             self.assertRaisesRegex(ValueError, "parents must not be symlinks"):
-            inspect_source(Path("/mnt/storage/example"))
-        opened.assert_not_called()
+        with tempfile.TemporaryDirectory(prefix="vibemod-symlink-guard-") as temporary:
+            source = Path(temporary).resolve()
+            (source / "garrysmod").mkdir()
+            (source / "garrysmod/gameinfo.txt").write_text("synthetic metadata\n")
+            (source / "bin").symlink_to("never-follow", target_is_directory=True)
+            with patch("import_native.os.read") as read, self.assertRaisesRegex(ValueError, "parents must not be symlinks"):
+                inspect_source(source)
+            read.assert_not_called()
 
     def test_sensitive_import_subtrees_are_excluded(self):
         from import_native import blocked

@@ -2,6 +2,8 @@
 
 Срез **2026-12-06 UTC**, исходная ревизия `bf70c3ecbc06f3c03d877a01ac6d8f42d80a236c`, worktree `.worktrees/client`, branch `feat/native-client-bootstrap`. Восстановлены шесть существовавших untracked файлов `infra/runtime/client`; исходные наработки прочитаны и сохранены. Область изменения — только этот каталог и данный документ.
 
+Возобновление **2026-12-07 UTC** на существующей branch с HEAD `c8b539c56a633f7f881def7b3279211bc323434c`: сохранены и прочитаны partial `import_native.py` (+171/−75) и untracked `test_import_native.py`; новый worktree/scaffold не создавался. Исправления трёх findings Spec review `6b1b2781` и новые результаты записаны в отдельном разделе ниже. Значения image/probes от 2026-12-06 помечены историческими и не подменяют final-source rebuild.
+
 Это подготовка контейнера для **платного app 4000**. Установка anonymous dedicated **4020** ведётся отдельно и не подтверждает доступность клиента. Установленный на host Windows-вариант не меняется. Steam login/Guard и установка native client остаются действиями владельца после просмотра подготовки.
 
 Основания и acceptance: [требования R-02/03/04/10/16](../REQUIREMENTS.md), [S-01/S-02/S-08/S-11](../RISKS-AND-SPIKES.md), [runtime/capability matrix](../RUNTIME-AND-DEBUGGING.md), [client research](../research/client-runtime.md), [предыдущий baseline](2026-12-06-runtime-baseline.md). Полные S-01/S-08/S-11 этим срезом не закрываются; S-02 не получает нового разрешения на игровые AI inputs или автоматический ввод.
@@ -22,7 +24,7 @@ python3 infra/runtime/client/clientctl.py display-probe --parent-wayland /run/us
 
 `plan` не обращается к Docker/Steam. `build` отдельно разрешает скачивание Ubuntu dependencies, build frontend/base image и официального Valve launcher; без флага не начинает build. Вариант без `--with-steam` собирает только prerequisites и probes. Game binaries, Steam session, пароль, Guard-коды, host Steam directories и game manifests в image не включаются. `.dockerignore` передаёт только четыре явно перечисленных source-файла и сам build recipe.
 
-Local Docker endpoint фиксирован: `unix:///var/run/docker.sock`; `DOCKER_HOST`, context и TLS overrides не используются. Recipe требует Linux AMD64 daemon с `DockerRootDir` **ровно `/mnt/storage/docker-data`**. Другой storage root не принимается. Build требует минимум 4 GiB свободного external storage и 1 GiB текущего `MemAvailable`; это подготовительные reserves, не доказанный минимальный GMod budget.
+Local Docker endpoint фиксирован глобальным `--host unix:///var/run/docker.sock`. Каждый Docker subprocess получает новый private mode-0700 temporary config с пустым `config.json`, явно заданный через `--config` и `DOCKER_CONFIG`; personal Docker config, contexts, registry credentials и Buildx state не читаются и не изменяются. Все унаследованные `DOCKER_*`, `BUILDKIT_*`, `BUILDX_*` scrubbed перед каждым вызовом; единственный добавляемый `DOCKER_CONFIG` указывает на этот disposable каталог. Build дополнительно закреплён `--builder default` за локальным daemon. Recipe требует Linux AMD64 daemon с `DockerRootDir` **ровно `/mnt/storage/docker-data`**. Другой storage root не принимается. Build требует минимум 4 GiB свободного external storage и 1 GiB текущего `MemAvailable`; это подготовительные reserves, не доказанный минимальный GMod budget.
 
 Image tag: `vibemod-client:m0`, labels `io.vibemod.managed=true`, `io.vibemod.scope=native-client-m0`, recipe SHA-256; runtime запускается по проверенному image ID. Несовпадение recipe hash с checkout требует rebuild. Все account/game state могут записываться только в новый plain-local volume `vibemod-client-m0-state` на external DockerRoot; mount options/bind-volume под этим именем и чужие labels отвергаются. Проверка volume читает только служебный ownership marker и владельца home, не содержимое session.
 
@@ -58,13 +60,13 @@ EGL probe вообще не подключается к desktop: GBM откры�
 python3 infra/runtime/client/clientctl.py import-native --source /absolute/canonical/app4000-directory
 ```
 
-Нужен именно app content directory с `garrysmod/gameinfo.txt` и хотя бы одним x86/x86_64 ELF candidate в `bin/linux32` или `bin/linux64`. Это ограниченная проверка кандидатов, а не проверенная native launch chain. Root symlink/components, symlinks/hardlinks в копируемом content, Steam account/config/session subtrees и пользовательские GMod cfg/data/addons/logs не импортируются. До 250000 файлов/24 GiB; destination никогда не перезаписывается, нужен content size + 2 GiB свободного места; копия идёт через собственный staging каталог. Steam appmanifest/registration не создаются: локальный import не регистрирует entitlement и не устанавливает native client автоматически.
+Нужен именно app content directory с `garrysmod/gameinfo.txt` и хотя бы одним x86/x86_64 ELF candidate в `bin/linux32` или `bin/linux64`. Это ограниченная проверка кандидатов, а не проверенная native launch chain. Root symlink/components, symlinks/hardlinks в копируемом content, Steam account/config/session subtrees и пользовательские GMod cfg/data/addons/logs не импортируются. Source root и каждый directory component открываются через anchored dirfd с `O_DIRECTORY|O_NOFOLLOW`; file открывается относительно проверенного parent, с `O_NOFOLLOW`. До 250000 файлов/24 GiB; destination никогда не перезаписывается, нужен content size + 2 GiB свободного места; копия идёт через собственный staging каталог. Каждый файл ограничен admitted size, общий счётчик — admitted total и MAX_BYTES; один дополнительный байт только проверяет growth и не записывается. `fstat` перед/после чтения и повторный полный snapshot files/directories перед promotion отвергают изменение identity/size/mtime/ctime, growth/shrink и replacement. При отказе удаляется только staging с проверенной identity, прежние state files и посторонние staging остаются. Steam appmanifest/registration не создаются: локальный import не регистрирует entitlement и не устанавливает native client автоматически.
 
 Реальная попытка с `/mnt/storage/SteamLibrary/steamapps/common/GarrysMod` в этом срезе завершилась **exit 1 до создания container/volume copy**: `no native x86/x86_64 ELF candidate in bin/linux32 or bin/linux64`. Это согласуется с предыдущим baseline: Windows `MZ`, Linux directories пусты. Host game files/manifests не изменялись, account/session files не читались.
 
-## Реальное evidence этого среза
+## Историческое evidence 2026-12-06
 
-Проверки ниже выполнены **2026-12-06 UTC без Steam login и без запуска игры** на финальном image. Для него `status`, `identity`, повторный `init`, обе EGL probes и nested display завершились exit 0. Image ID и repository digest совпали; mutable build inputs зафиксированы отдельно:
+Проверки этого раздела относятся только к историческому image `2d412c…` и выполнены **2026-12-06 UTC без Steam login и без запуска игры**. Для него `status`, `identity`, повторный `init`, обе EGL probes и nested display завершились exit 0. Source importer с тех пор изменился; это не подтверждение нового recipe. Image ID и repository digest совпали; mutable build inputs зафиксированы отдельно:
 
 | Identity | Фактическое значение |
 | --- | --- |
@@ -118,6 +120,52 @@ Mesa вывела nonfatal diagnostic на EGL runs: `amdgpu: os_same_file_descr
 На этом же sample доступно `/home/king=5777436672` bytes, `/mnt/storage=31163154432` bytes, `MemAvailable=3946452 kB`, `SwapFree=584 kB`. В начале продолжения было около 5.6 GiB `/home`, 33 GiB external и 4.2 GiB `MemAvailable`; swap уже был почти заполнен. Это текущие headroom samples, не достаточность для игры. Host baseline: Arch Linux, RX580-family amdgpu, 8 GiB VRAM, `renderD128` GID 987, parent Wayland socket uid 1000.
 
 Защищённые сервисы при финальном inspect остаются `running`, `RestartCount=0`, с исходным `StartedAt`: `vibemod-control-1` — `2026-12-06T22:23:26.914422165Z`; `artex-pg` — `2026-12-06T09:11:26.462927676Z`. Их конфигурация и lifecycle не менялись. Чужой anonymous4020 bootstrap не очищался и не изменялся.
+
+## Исправления review и final-source evidence 2026-12-07 UTC
+
+Три findings закрыты в коде: P1 Docker builder/config isolation; P2 замена source parent на ссылку в excluded `cfg`; P2 рост source после admission и во время копирования. Существующий dirfd partial сохранён и дополнен bounded copy и full snapshot validation. Первичный источник Docker прочитан **2026-12-07**: [`docker build` может выбирать builder через `BUILDX_BUILDER`; default builder привязан к daemon](https://docs.docker.com/build/builders/#difference-between-docker-build-and-docker-buildx-build). Проверка через fixed `--host`, disposable empty config и `--builder default` исключает унаследованный выбор external builder без чтения personal config.
+
+Public seams tests — `clientctl.main()` с перехватом только Docker subprocess boundary и `copy_native`/`inspect_source` с disposable synthetic filesystem. Исходные review `guard-repros.py`/`evidence.md` прочитаны read-only из main `.vibemod/verification/review-client-spec`; positive exploit script не запускался с его persist-artifacts path и не редактировался. Повторён его observable сценарий: оба preserved importer regression tests на исходном `c8b539c` (модуль загружен в памяти через `git show`) дали **2 failures, 0 errors** до фикса; три новых Docker tests до фикса дали **3 failures**. На preserved partial growth ещё давал failure, parent-swap уже был отвергнут. После завершения фиксов **31/31 passed**: исходные 17 контрактов (два старых path-mock tests переведены на настоящий synthetic filesystem), 11 importer tests, 3 Docker isolation tests.
+
+Новые tests подтверждают, что synthetic excluded payload не читается/не сохраняется при parent-swap, destination/staging не публикуются при отказе, прежний marker и чужой staging остаются; source growth до open и после первого read, shrink, same-size rewrite с восстановленным mtime и изменение другого admitted file отвергаются. Positive import на точных scaled limits **4 files / 46 bytes** проходит, большие excluded subtrees не расходуют budget и не копируются; превышение count/bytes, symlink/hardlink и overwrite отвергаются. Docker tests проверяют public build/status, scrub всех selector prefixes, пустой temporary config mode 0700/config 0600, default local builder и cleanup после process timeout, неизменность synthetic personal config и отсутствие credential bytes в output.
+
+Фактические команды проверки (из корня этого worktree):
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s infra/runtime/client -p 'test_*.py' -v
+bash -n infra/runtime/client/owner-login.sh
+git diff --check
+PYTHONDONTWRITEBYTECODE=1 python3 infra/runtime/client/clientctl.py build --allow-bootstrap-egress --with-steam
+PYTHONDONTWRITEBYTECODE=1 python3 infra/runtime/client/clientctl.py gpu-probe
+PYTHONDONTWRITEBYTECODE=1 python3 infra/runtime/client/clientctl.py display-probe --parent-wayland /run/user/1000/wayland-0
+```
+
+`identity` вызван в отдельном read-only Python script через `ctl.checked_image(steam=True)` и `ctl.run_container('identity')`; этот же script напечатал Docker image ID/digest/labels/User/Created/Size. Python `ast.parse` прошёл для всех шести `*.py` в module; wizard проверен только `bash -n`, не исполнялся. Preflight **2026-12-07T12:00:21Z**: `MemAvailable=2448776 kB`, `SwapFree=40 kB`, `/home/king=5706661888` bytes free, `/mnt/storage=30345252864` bytes free; DockerRoot ровно external path. Активны только protected control/DB, client/SRCDS containers отсутствуют. Build подтвердил **`default` instance using docker driver**; оба тяжёлых apt/dependency stages и обе компиляции probes были **CACHED**. Повторились только source COPY/permissions и загрузка/unpack официального Valve launcher (1:1.0.0.87); Steam application не запускался. `RUN` limits остались 512 MiB/no swap, CPU 0.5; новый host grant, dependency install redo или paid-game download не выполнялись.
+
+| Final-source identity | Фактическое значение |
+| --- | --- |
+| Image ID / repository digest | `sha256:9027b1c0bfba7ccfcff54ea99aea6c4720358e8ec18e96b9b46e1457a3d3bcbc` |
+| Recipe SHA-256 | `1a1141af9c2fa02d5a35caa74bb973d0b42ccffd6e6b330e35a191d18511614e` |
+| Tag / Config.User | `vibemod-client:m0` / `1000:1000` |
+| Image Created | `2026-12-07T15:01:13.519821836+03:00` (`2026-12-07T12:01:13.519821836Z`) |
+| Size | `1655889966` bytes, не shared-layer disk usage |
+| Ubuntu base | `sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391` |
+| Dockerfile frontend | `sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183` |
+| Valve package SHA-256 | `765aba9a0ed339a50226ceb614fcc9879a991ba184098bc8de920efb12c714a4` |
+
+Новый image `identity` подтвердил те же Ubuntu24.04.5/glibc2.39/Mesa25.2.8/Weston13/Xwayland23.2.6 и launcher-package values, перечисленные в историческом разделе. Это package identity, не запуск Steam. `gpu-probe` и `display-probe` прошли на **этом новом image**, с неизменными network none/read-only/cap-drop/no-new-privileges и прежними scoped grants. Обе архитектуры EGL снова дали RX580 hardware GLES3.2, `matched_pixels=4096/4096`, FNV `24e4b669cff9c325`; GLX — `direct rendering: Yes`, `Accelerated: yes`, RX580 OpenGL4.6, auth0600/TCP off. Не экспортирован игровой кадр и не проверен client realm.
+
+| Новый probe, exit 0 | memory.max / peak bytes | pids.max / peak | memory.events max / oom / oom_kill | swap.max / cpu.max |
+| --- | --- | --- | --- | --- |
+| Identity | 268435456 / 20987904 | 64 / 6 | 0 / 0 / 0 | 0 / `50000 100000` |
+| amd64+i386 EGL | 268435456 / **268435456** | 64 / 13 | **859** / 0 / 0 | 0 / `50000 100000` |
+| Private nested GLX | 536870912 / 286949376 | 64 / 39 | 0 / 0 / 0 | 0 / `50000 100000` |
+
+EGL достиг memory cap и зарегистрировал reclaim pressure (`max=859`), хотя обе pixel assertions прошли без OOM/kill. Это не запас для Steam/GMod и не новый минимальный budget. Прежний nonfatal `amdgpu os_same_file_description` diagnostic повторился для обеих EGL architectures и не скрывался; grants не расширялись. Во всех трёх runtime samples uid/gid1000, CapEff0, NoNewPrivs1.
+
+На **2026-12-07T12:04:40Z** оба точных client container names и все containers со scope `native-client-m0` отсутствуют; background jobs `bash-1844`, `bash-1847`, `bash-1852` завершены exit0 и output собран. Удаление других containers не потребовалось. Protected `vibemod-control-1`/`artex-pg` продолжают `running`, RestartCount0, прежние StartedAt `2026-12-06T22:23:26.914422165Z`/`2026-12-06T09:11:26.462927676Z`. Existing state/shared volumes, host Steam/account/session files и owner files не читались/не менялись; `init` и real import в этом продолжении не выполнялись. Global prune/storage repair, subagents, push/main writes отсутствуют. Финальный headroom sample: home5671010304 bytes, external30302134272 bytes, MemAvailable1878452 kB, SwapFree268 kB.
+
+Оставшиеся gaps: Steam UI/login/install/entitlement, native launch chain, игра/client realm/connect/bridge/capture/input/audio, full M0 и resource budget игры **не проверены**. Client readiness остаётся **unverified**; ручной owner login допускается только после final independent review и publication подготовки.
 
 ## Следующее действие владельца после review
 

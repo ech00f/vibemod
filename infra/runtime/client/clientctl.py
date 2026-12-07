@@ -10,6 +10,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 from import_native import inspect_source
@@ -22,10 +23,6 @@ VOLUME = "vibemod-client-m0-state"
 SCOPE = "native-client-m0"
 LABELS = {"io.vibemod.managed": "true", "io.vibemod.scope": SCOPE}
 NAMES = {"probe": "vibemod-client-m0-probe", "state": "vibemod-client-m0-runtime"}
-ENV = {key: value for key, value in os.environ.items() if key not in {
-    "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_API_VERSION",
-}}
-ENV["PYTHONDONTWRITEBYTECODE"] = "1"
 
 
 class GuardError(RuntimeError):
@@ -33,9 +30,19 @@ class GuardError(RuntimeError):
 
 
 def docker(arguments, *, capture=True, timeout=30, check=True):
-    result = subprocess.run(DOCKER + list(arguments), env=ENV, text=True,
-                            stdout=subprocess.PIPE if capture else None,
-                            stderr=subprocess.PIPE if capture else None, timeout=timeout)
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("DOCKER_", "BUILDKIT_", "BUILDX_"))}
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    # Never load personal contexts, registry credentials, or selected builders.
+    with tempfile.TemporaryDirectory(prefix="vibemod-client-docker-") as configuration:
+        config = Path(configuration) / "config.json"
+        config.write_text("{}\n")
+        config.chmod(0o600)
+        environment["DOCKER_CONFIG"] = configuration
+        result = subprocess.run(DOCKER + ["--config", configuration] + list(arguments),
+                                env=environment, text=True,
+                                stdout=subprocess.PIPE if capture else None,
+                                stderr=subprocess.PIPE if capture else None, timeout=timeout)
     if check and result.returncode:
         raise GuardError(f"Docker operation failed ({result.returncode}): {(result.stderr or '')[-3000:]}")
     return result
@@ -210,7 +217,7 @@ def build(args):
     if int(memory["MemAvailable"].split()[0]) < 1024**2:
         raise GuardError("dependency build needs at least 1 GiB currently available host RAM")
     digest = recipe_hash()
-    docker(["build", "--platform", "linux/amd64", "--network", "default", "--progress", "plain",
+    docker(["build", "--builder", "default", "--platform", "linux/amd64", "--network", "default", "--progress", "plain",
             "--resource", "memory=512m", "--resource", "memory-swap=512m",
             "--resource", "cpu-quota=50000", "--resource", "cpu-period=100000",
             "--ulimit", "nproc=128:128", "--shm-size", "32m",
