@@ -643,3 +643,117 @@ test('completion validates its ACK before releasing any lease or resource', (t) 
   assert.equal(jobs.get({ job_id: job.id })?.failure_reason, 'worker_failed');
   assert.deepEqual(jobs.cancel({ job_id: job.id }), jobs.get({ job_id: job.id }));
 });
+
+const unicode_controls = [
+  ...Array.from({ length: 32 }, (_, index) => String.fromCodePoint(index)),
+  ...Array.from({ length: 33 }, (_, index) => String.fromCodePoint(0x7f + index)),
+];
+
+test('Unicode controls cannot reserve idempotency keys or resource identities', (t) => {
+  const f = fixture({ max_concurrency: 2 }); t.after(f.cleanup);
+  const { jobs } = f.connect();
+  const first = jobs.enqueue(request);
+  for (const control of unicode_controls) {
+    assert.throws(() => jobs.enqueue({ ...request, idempotency_key: `key${control}` }), code('invalid_input'));
+    assert.throws(() => jobs.enqueue({ ...request, idempotency_key: 'after-invalid-resource', resource_key: `game${control}` }), code('invalid_input'));
+    assert.deepEqual(jobs.list(), [first]);
+    assert.equal(jobs.enqueue(request).id, first.id);
+  }
+  const second = jobs.enqueue({ ...request, idempotency_key: 'after-invalid-resource' });
+  const claim = jobs.claim({ owner: 'worker', lease_ms: 100 })!;
+  assert.equal(claim.id, first.id);
+  assert.equal(claim.attempt, 1);
+  assert.equal(claim.fencing_token, 1);
+  assert.equal(jobs.claim({ owner: 'other', lease_ms: 100 }), null);
+  jobs.finish({ job_id: first.id, owner: 'worker', fencing_token: claim.fencing_token, outcome: 'succeeded', result: null });
+  const next = jobs.claim({ owner: 'other', lease_ms: 100 })!;
+  assert.equal(next.id, second.id);
+  assert.equal(next.attempt, 1);
+  assert.equal(next.fencing_token, 2);
+});
+
+test('Unicode controls in owners cannot consume attempts, change leases, or mutate receipts', (t) => {
+  const f = fixture(); t.after(f.cleanup);
+  const { jobs } = f.connect();
+  const job = jobs.enqueue(request);
+  for (const control of unicode_controls) {
+    assert.throws(() => jobs.claim({ owner: `worker${control}`, lease_ms: 100 }), code('invalid_input'));
+    assert.deepEqual(jobs.get({ job_id: job.id }), job);
+  }
+  const claim = jobs.claim({ owner: 'worker', lease_ms: 100 })!;
+  assert.equal(claim.attempt, 1);
+  assert.equal(claim.fencing_token, 1);
+  const lease = { job_id: job.id, owner: 'worker', fencing_token: claim.fencing_token };
+  const completion = { ...lease, outcome: 'succeeded' as const, result: null };
+  for (const control of unicode_controls) {
+    assert.throws(() => jobs.heartbeat({ ...lease, owner: `worker${control}`, lease_ms: 200 }), code('invalid_input'));
+    assert.throws(() => jobs.finish({ ...completion, owner: `worker${control}` }), code('invalid_input'));
+    assert.deepEqual(jobs.get({ job_id: job.id }), claim);
+  }
+  assert.deepEqual(jobs.heartbeat({ ...lease, lease_ms: 100 }), claim);
+  const receipt = jobs.finish(completion);
+  const finished = jobs.get({ job_id: job.id });
+  for (const control of unicode_controls) {
+    assert.throws(() => jobs.finish({ ...completion, owner: `worker${control}` }), code('invalid_input'));
+    assert.deepEqual(jobs.finish(completion), receipt);
+    assert.deepEqual(jobs.get({ job_id: job.id }), finished);
+  }
+});
+
+test('Unicode controls are rejected at every job ID boundary without losing ownership', (t) => {
+  const f = fixture(); t.after(f.cleanup);
+  const { jobs } = f.connect();
+  const job = jobs.enqueue(request);
+  const claim = jobs.claim({ owner: 'worker', lease_ms: 100 })!;
+  const lease = { job_id: job.id, owner: 'worker', fencing_token: claim.fencing_token };
+  for (const control of unicode_controls) {
+    const job_id = `${job.id}${control}`;
+    const operations: [string, () => unknown][] = [
+      ['get', () => jobs.get({ job_id })],
+      ['cancel', () => jobs.cancel({ job_id })],
+      ['heartbeat', () => jobs.heartbeat({ ...lease, job_id, lease_ms: 200 })],
+      ['finish', () => jobs.finish({ ...lease, job_id, outcome: 'succeeded', result: null })],
+      ['reconcile', () => jobs.reconcile({ job_id, fencing_token: lease.fencing_token, resource_clear: true })],
+      ['list', () => jobs.list({ after_id: job_id })],
+    ];
+    for (const [operation, run] of operations) {
+      assert.throws(run, code('invalid_input'), operation);
+      assert.deepEqual(jobs.get({ job_id: job.id }), claim);
+    }
+  }
+  assert.equal(jobs.finish({ ...lease, outcome: 'succeeded', result: null }).status_after, 'succeeded');
+});
+
+test('Unicode boundaries outside controls preserve identity and unrestricted JSON text', (t) => {
+  const f = fixture(); t.after(f.cleanup);
+  const { db, jobs } = f.connect();
+  const accepted = [' ', '~', '\u00a0', '\u00ad', '\u200d', '\u2060', '\ufeff', '\ud7ff', '\ue000', '\ufffd', '🚀', 'é', 'e\u0301'];
+  const payload = { [unicode_controls.join('')]: '\ud800', text: unicode_controls.join(''), '\udfff': '\ufffd🚀' };
+  const completed = accepted.map((text) => {
+    const owner = `worker${text}`;
+    const input = { ...request, idempotency_key: `key${text}`, resource_key: `game${text}`, payload };
+    const job = jobs.enqueue(input);
+    assert.equal(job.idempotency_key, input.idempotency_key);
+    assert.equal(job.resource_key, input.resource_key);
+    assert.deepEqual(job.payload, payload);
+    assert.equal(jobs.enqueue(input).id, job.id);
+    const claim = jobs.claim({ owner, lease_ms: 100 })!;
+    assert.equal(claim.id, job.id);
+    assert.equal(claim.lease_owner, owner);
+    const lease = { job_id: job.id, owner, fencing_token: claim.fencing_token };
+    assert.equal(jobs.heartbeat({ ...lease, lease_ms: 100 }).lease_owner, owner);
+    const completion = { ...lease, outcome: 'succeeded' as const, result: payload };
+    const receipt = jobs.finish(completion);
+    assert.equal(receipt.owner, owner);
+    assert.deepEqual(receipt.result, payload);
+    assert.equal(jobs.get({ job_id: `missing${text}` }), null);
+    return { job, completion, receipt };
+  });
+  assert.equal(jobs.list().length, accepted.length);
+  db.close();
+  const reopened = f.connect().jobs;
+  for (const { job, completion, receipt } of completed) {
+    assert.deepEqual(reopened.finish(completion), receipt);
+    assert.deepEqual(reopened.get({ job_id: job.id })?.payload, payload);
+  }
+});

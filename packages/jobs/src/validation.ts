@@ -20,7 +20,7 @@ export function record(value: unknown, allowed: readonly string[], required: rea
 }
 
 export function text(value: unknown, label: string, max = 200): string {
-  if (typeof value !== 'string' || value.length === 0 || Buffer.byteLength(value) > max || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)) {
+  if (typeof value !== 'string' || value.length === 0 || Buffer.byteLength(value) > max || /[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/u.test(value)) {
     invalid(`${label} must be nonempty well-formed Unicode text of at most ${max} UTF-8 bytes without control characters`);
   }
   return value;
