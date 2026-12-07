@@ -6,7 +6,9 @@
 
 ## Recipe и границы
 
-[Dockerfile](../../infra/runtime/srcds/Dockerfile) содержит Debian libraries, Python и UID/GID `10000:10000`; game binaries и SteamCMD в image не встраиваются. Base digest закреплён, apt package versions записываются результатом build, но apt repository snapshot не фиксирован. Image build — отдельный явно запущенный канал Docker registry/Debian package downloads. В [m0.py](../../infra/runtime/srcds/m0.py) фиксированы VibeMod-owned names/labels; существующий одноимённый object без owner label отклоняется, включая image перед build. DATA требует также совпадающий `io.vibemod.profile`; существующая runtime network с egress отклоняется. Docker absence распознаётся по точному сообщению конкретного kind/name, daemon/permission/DNS ошибки не считаются отсутствием object. Игровые установки host, Steam login/session и manifests не используются.
+[Dockerfile](../../../infra/runtime/srcds/Dockerfile) содержит Debian libraries, Python и UID/GID `10000:10000`; game binaries и SteamCMD в image не встраиваются. Base digest закреплён, apt package versions записываются результатом build, но apt repository snapshot не фиксирован. Image build — отдельный явно запущенный канал Docker registry/Debian package downloads. В [m0.py](../../../infra/runtime/srcds/m0.py) каждый Docker subprocess, включая bootstrap/console attach, использует global `--host unix:///var/run/docker.sock` и отдельный пустой temporary `--config`. Наследуемые `DOCKER_*`, `BUILDX_*`, `BUILDKIT_*` удаляются, затем только `DOCKER_BUILDKIT=1` задаётся самим helper; build явно выбирает `--builder default` (daemon-backed Docker driver). Personal Docker contexts/config/credentials не читаются и не переписываются, remote endpoint/builder/TLS flags не входят в CLI/model inputs; при недоступном fixed socket fallback нет. Поэтому `DockerRootDir` и bind mounts относятся к тому же local daemon, для которого измеряется host filesystem.
+
+Фиксированы VibeMod-owned names/labels; существующий одноимённый object без owner label отклоняется, включая image перед build. DATA требует также совпадающий `io.vibemod.profile`; существующая runtime network с egress отклоняется. Docker absence распознаётся по точному сообщению конкретного kind/name, daemon/permission/DNS ошибки не считаются отсутствием object. Игровые установки host, Steam login/session и manifests не используются.
 
 - Image `vibemod-srcds:m0`, label `io.vibemod.owner=srcds-m0`.
 - Единственный install/cache/home volume `vibemod-srcds-m0-install`, reused во всех запусках. Его writable ownership и пустые mountpoints инициализируются из image штатным Docker volume copy-up, без root entrypoint.
@@ -43,7 +45,13 @@ python3 -B infra/runtime/srcds/m0.py stop
 Read-only observation после `start` (тот же command повторить после `smoke`; не ACK и не delete):
 
 ```sh
-docker exec vibemod-srcds-m0-server python3 -c '
+python3 -B - <<'PY'
+import importlib.util
+from pathlib import Path
+spec = importlib.util.spec_from_file_location('m0', Path('infra/runtime/srcds/m0.py'))
+m0 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m0)
+m0.docker('exec', m0.CONTAINER, 'python3', '-c', '''
 import json
 from pathlib import Path
 root = Path("/srv/vibemod/install/game/garrysmod/data/vibemod/dev")
@@ -52,7 +60,8 @@ files = sorted((root / "spool").glob("batch-*.json"))
 assert len(files) <= 32 and all(p.stat().st_size <= 65536 for p in files)
 events = [e for p in files for e in json.loads(p.read_text())["events"] if e.get("instance_generation") == generation]
 print(json.dumps({"generation": generation, "events": events}, indent=2))
-'
+''')
+PY
 ```
 
 Для staging после `stop`:
@@ -66,7 +75,7 @@ Helper не выдаёт readiness verdict и не имеет automatic idle pol
 
 ## Strict-local import
 
-Если Steam network недоступна, владелец отдельно подготавливает **чистый export Linux app4020 game files**, рядом с `steamapps/appmanifest_4020.acf`; это не Steam root, не paid app4000 и не live installation. В source нет `.steam`, credentials или login/session. VibeMod mount-ит только этот явный export read-only; allowlisted game directories/files копируются один раз в пустой owned volume, `garrysmod/{data,cfg,addons,cache,logs,download,downloads,downloadlists}` не импортируются. Symlinks/devices отклоняются. Manifest должен содержать appid4020; сам manifest не доказывает полноту install, после copy всё равно требуется inspect/map/server smoke.
+Если Steam network недоступна, владелец отдельно подготавливает **чистый export Linux app4020 game files**, рядом с `steamapps/appmanifest_4020.acf`; это не Steam root, не paid app4000 и не live installation. В source нет `.steam`, credentials или login/session. VibeMod mount-ит только этот явный export read-only; allowlisted game directories/files копируются один раз в пустой owned volume, `garrysmod/{data,cfg,addons,cache,logs,download,downloads,downloadlists}` не импортируются. Symlinks/devices отклоняются, включая сам manifest и symlink в любом его ancestor: directory traversal использует descriptor-relative `O_DIRECTORY|O_NOFOLLOW`, manifest — `O_NOFOLLOW|O_NONBLOCK` с regular-file check до чтения. Manifest ограничен **65536 bytes**, декодируется как UTF-8 и должен давать effective `appid=4020` при том же field parsing, что readiness inspector. Нет fallback к другому manifest/источнику. File identity/size/mtime/ctime проверяются вокруг bounded read; identities ancestors и manifest повторно проверяются после copy game files. В destination записываются первоначально проверенные bytes, а не заново открытый source path. При обнаруженной замене import прекращается без readiness claim; частично скопированный destination сохраняется, без cleanup/overwrite retry. Сам manifest не доказывает полноту install, после copy всё равно требуется inspect/map/server smoke.
 
 ```sh
 python3 -B infra/runtime/srcds/m0.py import \
@@ -76,9 +85,9 @@ python3 -B infra/runtime/srcds/m0.py import \
 
 Import container использует `--network none`; merge/overwrite existing installation запрещён. В текущем spike import настоящего game export не выполнен. Не копировать host Steam libraries или session в обход anonymous install failure. Installer/archive/import source — доверенный explicit provisioning input; этот M0 не sandbox для враждебного game tree.
 
-## Evidence
+## Historical server evidence — original recipe
 
-Измерения **2026-12-06 UTC**, host Arch Linux / AMD Ryzen 5 5500 / 12 logical CPUs / 16622628864 bytes RAM, Docker Engine 29.9.0. Это server-only evidence. Bridge source неизменён относительно `bf70c3ecbc06f3c03d877a01ac6d8f42d80a236c`; именно эту revision передавали generations. Recipe в момент запуска дополнительно зафиксирован hashes в ignored `.vibemod/srcds-m0/final-recipe-identity.json`; последующий commit добавляет эти helpers и отчёт, не переписывает bridge.
+Измерения **2026-12-06 UTC**, host Arch Linux / AMD Ryzen 5 5500 / 12 logical CPUs / 16622628864 bytes RAM, Docker Engine 29.9.0. Это server-only evidence **исходного recipe**, сохранённого без изменения в handoff commit `97cd18c94d9b06be2054fa349d1af3c22d62641e`. Bridge source неизменён относительно `bf70c3ecbc06f3c03d877a01ac6d8f42d80a236c`; именно эту revision передавали generations. Recipe в момент запуска дополнительно зафиксирован hashes в ignored `.vibemod/srcds-m0/final-recipe-identity.json`. Для связи с тремя actual runs ниже: SHA-256 исходного `entrypoint.py` — `4247e1574b0c7ea6386424bdb319ca7b00d5dc5b13ca80a6f2b4376517378492`, исходного `m0.py` — `db093e9ab20dd92979c13ceff8b72f7ec3b83735a5b4bbf8eef614e04fe7fda8`; run image — `sha256:0b287a4398e41db83ab310654a0cc6257b87584cbd745155078ebda5084084c2`. Последующая guard correction и новый dependency image описаны отдельно ниже; эти три run и их resource metrics к новому image не относятся.
 
 ### Bootstrap и identity — passed
 
@@ -148,11 +157,11 @@ Cgroup pids 19 во время observation; `oom`, `oom_kill`, `max`, CPU thrott
 
 External filesystem свободно `31163158528` bytes (~29.02 GiB), `/home` — `5773942784` bytes; это меняющийся общий filesystem, не измерение всех writes этого spike. Native game/cache остаются только в external Docker-owned volume. Image size `281401693` bytes — отдельная метрика image, не additive уникальный disk use общих Docker layers/cache.
 
-### Guard/build и оставленное состояние
+### Original guard/build и оставленное состояние — historical snapshot
 
 **16/16 guard tests passed**, включая network opt-in до Docker side effects, unowned volume/image refusal, exact missing network vs daemon/DNS errors, running-container protection, DATA profile labels, internal-only runtime network, ELF vs Windows MZ/symlink, wrong app manifest, prepared import filtering/non-empty destination, одинаковое inspector/runtime library environment, фиксированный console payload/TTY admission и attach timeout kill/reap. Также реальный `m0.py install` без opt-in завершился exit 1 с ожидаемым refusal. Actual final Docker build прошёл с non-root help check; hashes image entrypoint/config совпали с source. Это отдельные static/guard/build результаты; server execution доказывается run receipts выше.
 
-Сохранены для reuse, без pruning/reset:
+На момент исходного snapshot `22:49:58Z` сохранены для reuse, без pruning/reset (последующая смена image tag отражена в guard verification ниже):
 
 - Tagged dependency image `vibemod-srcds:m0` с digest выше. Предыдущие build/cache/snapshot records не чистились.
 - Единственный install volume `vibemod-srcds-m0-install`; DATA `vibemod-srcds-m0-data-dev`, `vibemod-srcds-m0-data-staging`; все label-owned, DATA с точным profile label.
@@ -165,4 +174,62 @@ External filesystem свободно `31163158528` bytes (~29.02 GiB), `/home` �
 
 **Оставшиеся outcomes:** actual strict-local import — **not run** (только fixture filtering guard, не новая game copy); client/rendering/AddCSLuaFile delivery/client Lua error — **not run**; durable ingestion/ACK/UI error integration, loss/failure matrix — **not implemented/not run**; immutable staging, refresh, reset, concurrent writers/leases/idle manager — **not implemented/not run**. Server-only slices S-01/S-03/S-11 получили evidence, полные spikes и full M0 не объявлены passed; S-02 не закрыт техническим запуском.
 
-Первичные инструкции для bootstrap и realm boundary: [Facepunch dedicated server](https://wiki.facepunch.com/gmod/Downloading_a_Dedicated_Server), [states](https://wiki.facepunch.com/gmod/States), [server errors](https://wiki.facepunch.com/gmod/GM:OnLuaError). Ссылки из существующего исследования, read 2026-12-06 UTC; применимость конкретных binaries доказывается только установленными файлами и запуском ниже.
+## Guard correction verification — 2026-12-07 UTC
+
+Baseline для исправления — clean `97cd18c94d9b06be2054fa349d1af3c22d62641e`. Independent Spec probes (`.vibemod/verification/review-srcds-spec/{probes.py,probe-results.json,checks.json}` в основном workspace) читались read-only: remote `DOCKER_HOST` доходил до build после local measurement одноимённого `DockerRootDir`, а symlink manifest читался и dereference-копировался. Source bridge, Dockerfile, server config и control/contracts не менялись.
+
+**Red → green:** сначала отдельные public-interface regressions падали на inherited Docker routing и accepted manifest symlink; следующий regression падал на замене manifest другим regular file с теми же bytes во время copy. Итоговые три decisive regressions дополнительно запущены против baseline modules из `git show 97cd18c…` в памяти: **3 expected failures / 0 errors**, без checkout/reset. После исправления **22/22 guards passed** (исходные 16 + 6 новых tests; negative subcases внутри tests). Границы: host CLI с mocked Docker process и настоящий prepared-export fixture import/filesystem. Новые cases покрывают endpoint/context/config/TLS/BuildKit/buildx overrides, локальный bootstrap attach, отказ Docker routing flags во всех public commands, final/ancestor manifest links, FIFO/directory/missing manifest, bound 65536 bytes, wrong/effective duplicate appid, invalid UTF-8 и identity replacement. Positive import проходит реальные allowlist/filtering, app4020 parser и native ELF inspector; только внешний `ldd` mocked. Host Steam/account/session/live export не читались.
+
+Фактически выполнено:
+
+```sh
+python3 -B infra/runtime/srcds/test_guards.py
+# 22 tests, OK; no SteamCMD/GMod execution
+# ast.parse(): entrypoint.py, m0.py, test_guards.py — passed
+# git diff --check — passed
+python3 -B infra/runtime/srcds/m0.py inspect
+# read-only owned install mount, network none; exit 0
+```
+
+Перед build измерены local Docker `29.9.0 / linux / x86_64`, `/mnt/storage/docker-data` free **30345592832 bytes**, worktree filesystem free **5704630272 bytes**, MemAvailable **3006124032 bytes**. `buildx inspect default` через тот же empty-config/fixed-host adapter подтвердил driver **docker**, node/default endpoint. Plain Debian tag и pinned base digest отсутствовали как local image (точные `image inspect` — exit 1 / `No such image`); свежий registry/apt dependency build намеренно **NOT RERUN**.
+
+Вместо downloads выполнен только bounded cached source-entrypoint overlay на уже имеющемся historical dependency image. Actual command из worktree root (старый image ID проверен до build; timeout 120 s):
+
+```sh
+python3 -B - <<'PY'
+import importlib.util
+from pathlib import Path
+import subprocess
+spec = importlib.util.spec_from_file_location('m0', Path('infra/runtime/srcds/m0.py'))
+m0 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m0)
+previous = m0.object_info('image', m0.IMAGE)
+assert previous['Id'] == 'sha256:0b287a4398e41db83ab310654a0cc6257b87584cbd745155078ebda5084084c2'
+m0.disk_budget(2)
+recipe = '''FROM vibemod-srcds:m0
+COPY --chmod=0444 entrypoint.py /opt/vibemod/entrypoint.py
+RUN python3 /opt/vibemod/entrypoint.py --help > /dev/null
+'''
+with m0.docker_cli('build', '--builder', 'default', '--pull=false', '--network', 'none',
+        '--label', f'{m0.LABEL}={m0.OWNER}', '--tag', m0.IMAGE, '--file', '-', m0.HERE) as (command, environment):
+    subprocess.run(command, env=environment, text=True, input=recipe, check=True, timeout=120)
+PY
+```
+
+Build — exit 0, использован Docker-backed local builder; dependency/download steps не выполнялись. Tag `vibemod-srcds:m0` теперь указывает на новый overlay image; `image rm`/prune не выполнялись. После retag Docker 29 не выдаёт old `0b287a…` ни по ID, ни по repo digest (`No such image`), поэтому old image не объявляется отдельно доступным для reuse. Его identity сохранена в неизменённом stopped server `.Image`, original recipe hashes и historical receipts; overlay build log также фиксирует old digest в `FROM`. Изолированные `run --rm --network none --read-only --user 10000:10000 --cap-drop ALL --security-opt no-new-privileges --memory 128m --memory-swap 128m --pids-limit 32` прошли `--help` и read-only file-hash/UID checks, без game/Steam/DATA mounts. Image содержимое совпало с source:
+
+| Current guarded identity | Observed value |
+| --- | --- |
+| Image ID / RepoDigest | `sha256:d31b576ee466666bdf4406506e4c826cd51ea212ae1e23164d8db9e22b6c50f0` |
+| Platform / user / size | `linux/amd64`, `10000:10000`, `281435527` bytes |
+| Entry point SHA-256, source and image | `2fcecdf3053063f7135274595f460784ec0e9c470e55f9b9e5466b14d59e5567` |
+| Host helper SHA-256, source only | `85531a4e53e222982efcac7f032384518617f48106b39d92e7f0611de0f1eb54` |
+| Server config SHA-256, unchanged source and image | `81e288fb45f4050db244df579a202d74c1dc0b5b12ec34dcf09bedcf7e5eb776` |
+
+Read-only `m0.py inspect` на этом image — exit 0; прежний install остаётся **4020 / public / 27128718 / StateFlags=4**, manifest `81beddb9…`, `srcds_linux` ELF **x86**, executable `d7d28483…`, `ldd` exit 0 без `not found`. Это metadata/library inspection; native game process не запускался. Historical install allocation **7123451904 bytes** выше не перемерялся и не объявляется новым измерением. DATA spools не монтировались, не ACK-ались, не удалялись; historical dev20/staging10 ready files остаются непогашенным evidence.
+
+После checks read-only inspect подтвердил прежние IDs, Running/StartedAt/RestartCount для `vibemod-control-1` и `artex-pg` (restart count 0); SRCDS bootstrap/server сохранили прежние IDs и stopped states, server `.Image=0b287a…`. Install и оба DATA сохранили Name/CreatedAt/Mountpoint/owner/profile labels. Running SRCDS: **0**. Новых game/client probes параллельно не запускалось.
+
+**NOT RERUN:** реальная установка/update/Steam login, настоящий prepared game import, map/server process, console attach и три stop/start на новом image; client/GPU/login/capture и full dependency rebuild также не выполнялись. Original три runs и их metrics относятся только к image `0b287a…` и original recipe. No-host-account/export reads, volume reset/cleanup и bridge/control writes не выполнялись. Import остаётся доверенным explicit export без concurrent writers: checks обнаруживают manifest/ancestor replacement в проверяемых окнах и копируют сохранённые bytes; весь game tree не объявляется adversarial filesystem sandbox или transactional import.
+
+Первичные инструкции для bootstrap и realm boundary: [Facepunch dedicated server](https://wiki.facepunch.com/gmod/Downloading_a_Dedicated_Server), [states](https://wiki.facepunch.com/gmod/States), [server errors](https://wiki.facepunch.com/gmod/GM:OnLuaError). Ссылки из существующего исследования, read 2026-12-06 UTC; применимость конкретных binaries доказывается установленными файлами и historical game runs выше.

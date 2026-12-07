@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Container-side M0 commands. Game and SteamCMD never enter the image."""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import time
@@ -93,11 +95,50 @@ def install(args):
     inspect()
 
 
+def read_import_manifest(source):
+    if not source.is_absolute() or '..' in source.parts:
+        fail('Prepared import requires an absolute export path without parent traversal')
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        with ExitStack() as opened:
+            def component(name, options, parent=None):
+                descriptor = os.open(name, options, dir_fd=parent)
+                opened.callback(os.close, descriptor)
+                return descriptor
+            directory = component(source.anchor, flags | os.O_DIRECTORY)
+            identities = []
+            for name in (*source.parts[1:], 'steamapps'):
+                directory = component(name, flags | os.O_DIRECTORY, directory)
+                value = os.fstat(directory)
+                identities.append((value.st_dev, value.st_ino))
+            descriptor = component('appmanifest_4020.acf', flags | os.O_NONBLOCK, directory)
+            before = os.fstat(descriptor)
+            if not stat.S_ISREG(before.st_mode):
+                fail('Prepared import manifest requires plain files/directories, no symlinks/devices')
+            if before.st_size > 65536:
+                fail('Prepared import manifest exceeds 65536 bytes')
+            with os.fdopen(descriptor, 'rb', closefd=False) as stream:
+                contents = stream.read(65537)
+            after = os.fstat(descriptor)
+            def identity(value):
+                return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+            current = os.stat('appmanifest_4020.acf', dir_fd=directory, follow_symlinks=False)
+            if len(contents) > 65536 or len(contents) != before.st_size or identity(before) != identity(after) or identity(after) != identity(current):
+                fail('Prepared import manifest changed during read or exceeds 65536 bytes')
+            return contents, (*identities, identity(after))
+    except OSError as error:
+        fail(f'Prepared import manifest requires plain files/directories, no symlinks/devices: {error}')
+
+
 def import_game(source=None):
     source = Path('/import') if source is None else source
-    import_manifest = source / 'steamapps/appmanifest_4020.acf'
-    text = import_manifest.read_text()
-    if not re.search(r'"appid"\s+"4020"', text):
+    contents, original_identity = read_import_manifest(source)
+    try:
+        text = contents.decode('utf-8')
+    except UnicodeDecodeError:
+        fail('Prepared import manifest must be UTF-8 text')
+    fields = dict(re.findall(r'"([^"\n]+)"\s+"([^"\n]*)"', text))
+    if fields.get('appid') != '4020':
         fail('Only a prepared app4020 server export can be imported')
     if MANIFEST.exists() or any(GAME.iterdir()):
         # The image has only an empty DATA mountpoint before first install.
@@ -120,8 +161,11 @@ def import_game(source=None):
             shutil.copytree(path, GAME / name, dirs_exist_ok=True, ignore=ignore)
         else:
             shutil.copy2(path, GAME / name)
+    current_contents, current_identity = read_import_manifest(source)
+    if current_identity != original_identity or current_contents != contents:
+        fail('Prepared import manifest changed during import; partial destination retained')
     MANIFEST.parent.mkdir(exist_ok=True)
-    shutil.copy2(import_manifest, MANIFEST)
+    MANIFEST.write_bytes(contents)
     inspect()
 
 

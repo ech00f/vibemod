@@ -2,9 +2,12 @@
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -23,6 +26,101 @@ entry = load('entrypoint')
 
 
 class Guards(unittest.TestCase):
+    def test_build_cli_keeps_remote_selectors_off_local_daemon_and_builder(self):
+        calls = []
+        with tempfile.TemporaryDirectory(prefix='vibemod-srcds-test-') as directory:
+            root = Path(directory).resolve()
+            hostile = {
+                'DOCKER_HOST': 'tcp://review.invalid:2375',
+                'DOCKER_CONTEXT': 'remote-review', 'DOCKER_CONFIG': str(root / 'source-config'),
+                'DOCKER_TLS': '1', 'DOCKER_TLS_VERIFY': '1',
+                'DOCKER_CERT_PATH': str(root / 'source-certificates'),
+                'DOCKER_API_VERSION': '1.12', 'DOCKER_BUILDKIT': '0',
+                'BUILDX_BUILDER': 'remote-review', 'BUILDX_CONFIG': str(root / 'source-buildx'),
+                'BUILDKIT_HOST': 'tcp://review.invalid:1234', 'KEEP_FIXTURE': 'preserved',
+            }
+            def cli(argv, **kwargs):
+                environment = dict(kwargs.get('env', os.environ))
+                calls.append((list(map(str, argv)), environment))
+                if '--config' in argv:
+                    config = Path(argv[argv.index('--config') + 1])
+                    self.assertNotEqual(config, root / 'source-config')
+                    self.assertEqual(list(config.iterdir()), [])
+                if 'inspect' in argv:
+                    output = json.dumps([{'Config': {'Labels': {m0.LABEL: m0.OWNER}}}])
+                elif 'info' in argv:
+                    output = str(root)
+                elif 'build' in argv:
+                    output = ''
+                else:
+                    raise AssertionError(argv)
+                return subprocess.CompletedProcess(argv, 0, output, '')
+            with patch.dict(os.environ, hostile, clear=True):
+                with patch.object(m0.subprocess, 'run', side_effect=cli):
+                    with patch.object(m0.shutil, 'disk_usage', return_value=SimpleNamespace(free=100 * m0.GIB)):
+                        with patch.object(sys, 'argv', ['m0.py', 'build']), patch('builtins.print'):
+                            m0.main()
+            self.assertEqual(len(calls), 3)
+            for argv, environment in calls:
+                self.assertIn('--host', argv)
+                self.assertEqual(argv[argv.index('--host') + 1], 'unix:///var/run/docker.sock')
+                self.assertIn('--config', argv)
+                for key in hostile.keys() - {'DOCKER_BUILDKIT', 'KEEP_FIXTURE'}:
+                    self.assertNotIn(key, environment)
+                self.assertEqual(environment.get('KEEP_FIXTURE'), 'preserved')
+            argv, environment = calls[-1]
+            self.assertEqual(argv[argv.index('--builder') + 1], 'default')
+            self.assertEqual(environment.get('DOCKER_BUILDKIT'), '1')
+
+    def test_install_cli_attachment_cannot_escape_local_daemon(self):
+        calls = []
+        with tempfile.TemporaryDirectory(prefix='vibemod-srcds-test-') as directory:
+            root = Path(directory).resolve()
+            def cli(argv, **kwargs):
+                calls.append((list(map(str, argv)), dict(kwargs.get('env', os.environ))))
+                if 'info' in argv:
+                    output = str(root)
+                elif 'inspect' in argv:
+                    output = json.dumps([{'Labels': {m0.LABEL: m0.OWNER},
+                        'Config': {'Labels': {m0.LABEL: m0.OWNER}},
+                        'State': {'Running': False, 'ExitCode': 0}}])
+                else:
+                    output = ''
+                return subprocess.CompletedProcess(argv, 0, output, '')
+            def spawn(argv, **kwargs):
+                calls.append((list(map(str, argv)), dict(kwargs.get('env', os.environ))))
+                self.assertTrue(Path(argv[argv.index('--config') + 1]).is_dir())
+                return SimpleNamespace(poll=lambda: 0, wait=lambda: 0, returncode=0)
+            hostile = {'DOCKER_HOST': 'tcp://review.invalid:2375', 'DOCKER_CONTEXT': 'remote-review',
+                'DOCKER_TLS_VERIFY': '1', 'BUILDX_BUILDER': 'remote-review',
+                'BUILDKIT_HOST': 'tcp://review.invalid:1234'}
+            with patch.dict(os.environ, hostile, clear=True):
+                with patch.object(m0.subprocess, 'run', side_effect=cli), patch.object(m0.subprocess, 'Popen', side_effect=spawn):
+                    with patch.object(m0.shutil, 'disk_usage', return_value=SimpleNamespace(free=100 * m0.GIB)):
+                        with patch.object(sys, 'argv', ['m0.py', 'install', '--allow-steam-network']), patch('builtins.print'):
+                            m0.main()
+            self.assertTrue(any('--attach' in argv for argv, _ in calls))
+            for argv, environment in calls:
+                self.assertEqual(argv[argv.index('--host') + 1], 'unix:///var/run/docker.sock')
+                self.assertIn('--config', argv)
+                for key in hostile:
+                    self.assertNotIn(key, environment)
+
+    def test_public_cli_rejects_docker_routing_flags_before_any_process(self):
+        commands = ('build', 'install', 'import', 'start', 'smoke', 'stop', 'logs', 'inspect')
+        cases = [[name, '--host', 'tcp://review.invalid:2375'] for name in commands]
+        cases += [['build', '--builder', 'remote-review'], ['logs', '--context', 'remote-review']]
+        for arguments in cases:
+            if arguments[0] == 'import':
+                arguments += ['--from-directory', '/fixture-export']
+            with self.subTest(arguments=arguments):
+                with patch.object(m0.subprocess, 'run', side_effect=AssertionError('must not start a process')):
+                    with patch.object(m0.subprocess, 'Popen', side_effect=AssertionError('must not start a process')):
+                        with patch.object(sys, 'argv', ['m0.py', *arguments]), patch.object(sys, 'stderr'):
+                            with self.assertRaises(SystemExit) as refused:
+                                m0.main()
+                self.assertEqual(refused.exception.code, 2)
+
     def test_install_requires_opt_in_before_any_docker_operation(self):
         with patch.object(m0, 'docker', side_effect=AssertionError('must not call Docker')):
             with self.assertRaisesRegex(SystemExit, 'without --allow-steam-network'):
@@ -79,6 +177,105 @@ class Guards(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, 'app 4020'):
                     entry.manifest()
 
+    def test_import_rejects_manifest_symlink_before_copy(self):
+        with tempfile.TemporaryDirectory(prefix='vibemod-srcds-test-') as directory:
+            root = Path(directory).resolve()
+            source, game = root / 'prepared-export', root / 'owned-install'
+            (source / 'steamapps').mkdir(parents=True)
+            (source / 'garrysmod/maps').mkdir(parents=True)
+            (source / 'garrysmod/maps/fixture.bsp').write_text('fixture, not game data')
+            target = source / 'plain-manifest.acf'
+            target.write_text('"appid" "4020"\n"StateFlags" "4"')
+            (source / 'steamapps/appmanifest_4020.acf').symlink_to('../plain-manifest.acf')
+            (game / 'garrysmod/data').mkdir(parents=True)
+            with patch.object(entry, 'GAME', game), patch.object(entry, 'MANIFEST', game / 'steamapps/appmanifest_4020.acf'):
+                with patch.object(entry, 'inspect', return_value={}):
+                    with self.assertRaisesRegex(SystemExit, 'plain files/directories'):
+                        entry.import_game(source)
+            self.assertFalse((game / 'garrysmod/maps').exists())
+            self.assertFalse((game / 'steamapps').exists())
+
+    def test_import_rejects_nonplain_or_unbounded_manifest_before_copy(self):
+        cases = {
+            'steamapps-link': 'plain files/directories', 'export-link': 'plain files/directories',
+            'ancestor-link': 'plain files/directories', 'fifo': 'plain files/directories',
+            'directory': 'plain files/directories', 'missing': 'plain files/directories',
+            'oversize': '65536 bytes', 'wrong-app': 'app4020', 'duplicate-wrong-app': 'app4020',
+            'invalid-text': 'UTF-8',
+        }
+        for case, error in cases.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory(prefix='vibemod-srcds-test-') as directory:
+                root = Path(directory).resolve()
+                source, game = root / 'plain-parent/prepared-export', root / 'owned-install'
+                source.mkdir(parents=True)
+                if case == 'steamapps-link':
+                    (root / 'linked-steamapps').mkdir()
+                    (source / 'steamapps').symlink_to(root / 'linked-steamapps', target_is_directory=True)
+                else:
+                    (source / 'steamapps').mkdir()
+                target = source / 'steamapps/appmanifest_4020.acf'
+                if case == 'fifo':
+                    os.mkfifo(target)
+                elif case == 'directory':
+                    target.mkdir()
+                elif case != 'missing':
+                    contents = b'"appid" "4020"\n"StateFlags" "4"'
+                    if case == 'oversize':
+                        contents += b' ' * 65537
+                    elif case == 'wrong-app':
+                        contents = b'"appid" "4000"'
+                    elif case == 'duplicate-wrong-app':
+                        contents += b'\n"appid" "4000"'
+                    elif case == 'invalid-text':
+                        contents += b'\xff'
+                    target.write_bytes(contents)
+                if case == 'export-link':
+                    (root / 'export-link').symlink_to(source, target_is_directory=True)
+                    source = root / 'export-link'
+                elif case == 'ancestor-link':
+                    (root / 'parent-link').symlink_to(root / 'plain-parent', target_is_directory=True)
+                    source = root / 'parent-link/prepared-export'
+                (source / 'garrysmod/maps').mkdir(parents=True)
+                (source / 'garrysmod/maps/fixture.bsp').write_text('fixture')
+                (game / 'garrysmod/data').mkdir(parents=True)
+                with patch.object(entry, 'GAME', game), patch.object(entry, 'MANIFEST', game / 'steamapps/appmanifest_4020.acf'):
+                    with patch.object(entry, 'inspect', return_value={}):
+                        with self.assertRaisesRegex(SystemExit, error):
+                            entry.import_game(source)
+                self.assertFalse((game / 'garrysmod/maps').exists())
+                self.assertFalse((game / 'steamapps').exists())
+
+    def test_import_rejects_manifest_identity_replacement_during_copy(self):
+        with tempfile.TemporaryDirectory(prefix='vibemod-srcds-test-') as directory:
+            root = Path(directory).resolve()
+            source, game = root / 'prepared-export', root / 'owned-install'
+            (source / 'steamapps').mkdir(parents=True)
+            import_manifest = source / 'steamapps/appmanifest_4020.acf'
+            contents = b'"appid" "4020"\n"StateFlags" "4"'
+            import_manifest.write_bytes(contents)
+            replacement = root / 'replacement.acf'
+            replacement.write_bytes(contents)
+            (source / 'garrysmod/maps').mkdir(parents=True)
+            (source / 'garrysmod/maps/fixture.bsp').write_text('fixture')
+            (game / 'garrysmod/data').mkdir(parents=True)
+            copytree = entry.shutil.copytree
+            replaced = False
+            def copy(*args, **kwargs):
+                nonlocal replaced
+                result = copytree(*args, **kwargs)
+                if not replaced:
+                    self.assertEqual(import_manifest.resolve(), source / 'steamapps/appmanifest_4020.acf')
+                    self.assertEqual(replacement.resolve(), root / 'replacement.acf')
+                    replacement.replace(import_manifest)
+                    replaced = True
+                return result
+            with patch.object(entry, 'GAME', game), patch.object(entry, 'MANIFEST', game / 'steamapps/appmanifest_4020.acf'):
+                with patch.object(entry.shutil, 'copytree', side_effect=copy), patch.object(entry, 'inspect', return_value={}):
+                    with self.assertRaisesRegex(SystemExit, 'manifest changed during import'):
+                        entry.import_game(source)
+            self.assertTrue(replaced)
+            self.assertFalse((game / 'steamapps/appmanifest_4020.acf').exists())
+
     def test_import_excludes_source_data_and_unrelated_steam_files(self):
         with tempfile.TemporaryDirectory(prefix='vibemod-srcds-test-') as directory:
             root = Path(directory).resolve()
@@ -89,10 +286,21 @@ class Guards(unittest.TestCase):
                 (source / relative).mkdir(parents=True)
                 (source / relative / 'fixture').write_text(relative)
             (source / 'not-a-game-file').write_text('excluded fixture')
+            (source / 'garrysmod/steam.inf').write_text('ProductName=fixture')
+            header = bytearray(20)
+            header[:6] = b'\x7fELF\x02\x01'
+            header[18:20] = (62).to_bytes(2, 'little')
+            (source / 'srcds_linux').write_bytes(header)
             (game / 'garrysmod/data').mkdir(parents=True)
             with patch.object(entry, 'GAME', game), patch.object(entry, 'MANIFEST', game / 'steamapps/appmanifest_4020.acf'):
-                with patch.object(entry, 'inspect', return_value={}):
-                    entry.import_game(source)
+                with patch.object(entry.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'fixture ldd', '')):
+                    with patch('builtins.print') as printed:
+                        entry.import_game(source)
+                    identity = json.loads(printed.call_args.args[0])
+                    self.assertEqual(identity['appid'], '4020')
+                    self.assertEqual(identity['executables'][0]['architecture'], 'x86_64')
+                    self.assertEqual((game / 'steamapps/appmanifest_4020.acf').read_bytes(), b'"appid" "4020"')
+                    self.assertFalse((game / 'steamapps/appmanifest_4020.acf').is_symlink())
                     self.assertTrue((game / 'garrysmod/maps/fixture').is_file())
                     self.assertFalse((game / 'garrysmod/data/fixture').exists())
                     self.assertFalse((game / 'garrysmod/cfg').exists())
@@ -160,8 +368,11 @@ class Guards(unittest.TestCase):
                 popen.return_value.returncode = 0
                 with patch('builtins.print'):
                     m0.smoke()
-                self.assertEqual(popen.call_args.args[0],
-                    ['docker', 'attach', '--sig-proxy=false', m0.CONTAINER])
+                argv = popen.call_args.args[0]
+                self.assertEqual(argv[argv.index('--host') + 1], 'unix:///var/run/docker.sock')
+                self.assertEqual(argv[argv.index('--config') + 2:],
+                    ['--host', 'unix:///var/run/docker.sock', 'attach', '--sig-proxy=false', m0.CONTAINER])
+                self.assertIn('env', popen.call_args.kwargs)
                 self.assertGreaterEqual(popen.call_args.kwargs['stdin'], 0)
                 self.assertEqual(write.call_args.args[1].decode().splitlines(),
                     ['vibemod_dev_status', 'vibemod_dev_heartbeat', 'vibemod_dev_test_error', 'vibemod_dev_flush'])

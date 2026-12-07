@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Opt-in M0 SRCDS probe, not a runtime manager. Run --help before provisioning."""
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import pty
 import shutil
 import subprocess
+import tempfile
 import time
 import tty
 
@@ -22,9 +24,21 @@ BOOTSTRAP = 'vibemod-srcds-m0-bootstrap'
 GIB = 1024 ** 3
 
 
+@contextmanager
+def docker_cli(*args):
+    environment = {key: value for key, value in os.environ.items()
+        if not key.startswith(('DOCKER_', 'BUILDX_', 'BUILDKIT_'))}
+    environment['DOCKER_BUILDKIT'] = '1'
+    # Empty CLI config avoids reading or rewriting personal contexts/credentials.
+    with tempfile.TemporaryDirectory(prefix='vibemod-srcds-docker-') as config:
+        yield (['docker', '--config', config, '--host', 'unix:///var/run/docker.sock',
+            *map(str, args)], environment)
+
+
 def docker(*args, capture=False, check=True):
-    result = subprocess.run(['docker', *map(str, args)], text=True,
-        stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE if capture else None)
+    with docker_cli(*args) as (command, environment):
+        result = subprocess.run(command, text=True, env=environment,
+            stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE if capture else None)
     if check and result.returncode:
         raise SystemExit(result.stderr if capture else result.returncode)
     return result
@@ -77,7 +91,7 @@ def volume(name, profile=None):
 def build():
     object_info('image', IMAGE)
     disk_budget(2)
-    docker('build', '--label', f'{LABEL}={OWNER}', '--tag', IMAGE, HERE)
+    docker('build', '--builder', 'default', '--label', f'{LABEL}={OWNER}', '--tag', IMAGE, HERE)
 
 
 def image():
@@ -128,21 +142,22 @@ def provision(args):
         options += ['--network', 'bridge']
         command = ['install', '--allow-steam-network']
     docker('create', *options, IMAGE, *command)
-    child = subprocess.Popen(['docker', 'start', '--attach', BOOTSTRAP])
-    deadline = time.monotonic() + args.deadline_seconds
-    try:
-        while child.poll() is None:
-            if shutil.disk_usage(root).free < args.abort_free_gib * GIB or time.monotonic() > deadline:
+    with docker_cli('start', '--attach', BOOTSTRAP) as (command, environment):
+        child = subprocess.Popen(command, env=environment)
+        deadline = time.monotonic() + args.deadline_seconds
+        try:
+            while child.poll() is None:
+                if shutil.disk_usage(root).free < args.abort_free_gib * GIB or time.monotonic() > deadline:
+                    docker('stop', BOOTSTRAP)
+                    raise SystemExit('Bootstrap stopped at disk reserve/deadline; partial volume retained for reuse')
+                try:
+                    child.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            if child.poll() is None:
                 docker('stop', BOOTSTRAP)
-                raise SystemExit('Bootstrap stopped at disk reserve/deadline; partial volume retained for reuse')
-            try:
-                child.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                pass
-    finally:
-        if child.poll() is None:
-            docker('stop', BOOTSTRAP)
-        child.wait()
+            child.wait()
     state = object_info('container', BOOTSTRAP)['State']
     if child.returncode or state['ExitCode']:
         raise SystemExit(f'Bootstrap failed: attach={child.returncode}, state={state}')
@@ -198,17 +213,18 @@ def smoke():
     child = None
     try:
         tty.setraw(slave)
-        child = subprocess.Popen(['docker', 'attach', '--sig-proxy=false', CONTAINER],
-            text=True, stdin=slave, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        os.write(master, commands.encode())
-        try:
-            _, errors = child.communicate(timeout=3)
-        except subprocess.TimeoutExpired:
-            # Disconnect only the attach client; never proxy its signal into SRCDS.
-            child.kill()
-            _, errors = child.communicate(timeout=5)
-        if child.returncode not in (0, -9):
-            raise SystemExit(f'Console attach failed: {errors}')
+        with docker_cli('attach', '--sig-proxy=false', CONTAINER) as (command, environment):
+            child = subprocess.Popen(command, env=environment,
+                text=True, stdin=slave, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            os.write(master, commands.encode())
+            try:
+                _, errors = child.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                # Disconnect only the attach client; never proxy its signal into SRCDS.
+                child.kill()
+                _, errors = child.communicate(timeout=5)
+            if child.returncode not in (0, -9):
+                raise SystemExit(f'Console attach failed: {errors}')
     finally:
         if child is not None and child.poll() is None:
             child.kill()
