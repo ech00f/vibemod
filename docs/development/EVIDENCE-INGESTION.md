@@ -6,7 +6,7 @@ The contract was read from [GLUA-BRIDGE.md](GLUA-BRIDGE.md) and the actual [serv
 
 ## Package and ownership
 
-[`@vibemod/evidence`](../../packages/evidence/package.json) is private ESM TypeScript, Node **>=24.12.0**, with Node builtins only at runtime, including `node:sqlite`. It does not depend on control, runtime, contracts, an HTTP library or a second database. Development pins are TypeScript 5.9.3, tsx 4.23.15 and `@types/node` 26.6.11. Root manifests and the root lockfile are unchanged.
+[`@vibemod/evidence`](../../packages/evidence/package.json) is private ESM TypeScript, Node **>=24.12.0**, with Node builtins only in its runtime JavaScript, including `node:sqlite`. It declares `@vibemod/contracts` as a workspace dependency for canonical shared types and emitted declarations, used through type-only imports/reexports; it does not depend on control, runtime, an HTTP library or a second database. Development pins are TypeScript 5.9.3, tsx 4.23.15 and `@types/node` 26.6.11. Root manifests and the root lockfile were unchanged by the original standalone evidence implementation; the later shared evidence contract adds the contracts dependency to the root lockfile's evidence importer.
 
 Exports from [the package entry](../../packages/evidence/src/index.ts):
 
