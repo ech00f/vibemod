@@ -42,8 +42,9 @@ try {
   docker('volume', 'create', '--label', label, volume);
   volumeCreated = true;
   docker('create', '--name', name, '--label', label, '--init',
-    '--read-only', '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m', '--cap-drop', 'ALL',
-    '--security-opt', 'no-new-privileges:true', '--pids-limit', '128', '--memory', '512m', '--cpus', '1',
+    '--read-only', '--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=64m', '--cap-drop', 'ALL',
+    '--security-opt', 'no-new-privileges:true', '--pids-limit', '128', '--memory', '512m', '--memory-swap', '512m', '--cpus', '1',
+    '--log-driver', 'local', '--log-opt', 'max-size=1m', '--log-opt', 'max-file=1', '--log-opt', 'compress=false',
     '--mount', `type=volume,source=${volume},target=/app/.vibemod`,
     '--env', `PORT=${port}`, '--publish', `127.0.0.1:${port}:${port}`, image);
   created = true;
