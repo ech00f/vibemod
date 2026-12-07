@@ -42,6 +42,14 @@ pnpm test:docker
 
 `test:smoke` проверяет собранный CLI, static assets, HTTP/CAS, pause/resume, перезапуск SQLite и настоящий runtime import на временных данных, затем совместимость jobs/evidence на одном WAL handle. `test:browser` дополнительно требует локальный Chromium (`CHROMIUM_PATH` переопределяет executable) и проверяет 101 проект/101 задачу, страницы, поиск, URL/reload и доступность runtime-кнопки на 390px. `test:docker` собирает image и проверяет production HTTP/диагностику/перезапуск в nonroot/read-only контейнере на временном loopback-порту; существующий listener 4310 не останавливается. `VIBEMOD_SMOKE_IMAGE` позволяет проверить уже собранный image. Smoke останавливают свои процессы и удаляют только собственные временные данные/labelled Docker resources; image/build cache остаются локально. Команды/ограничения GLua addon — в [GLua bridge](docs/development/GLUA-BRIDGE.md); игровой engine этим foundations-срезом не проверяется. Проверки первого UI — в [integrated verification](docs/development/2026-12-06-integration.md), новые **264** теста, minimum Node и production packaging — в [foundations evidence](docs/development/2026-12-07-foundations.md).
 
+## Подготовка native Linux runtime
+
+Отдельные helpers в `infra/runtime` готовят клиентский контейнер и anonymous app4020 server без изменения host Steam. [SRCDS bootstrap](docs/development/SRCDS-BOOTSTRAP.md) сохраняет evidence трёх настоящих server-only запусков с картой, bridge heartbeat и отдельной Lua error. Эти игровые runs относятся к историческому image; новый guarded image проверен только overlay/help/hash и read-only inspection, без повторного запуска карты.
+
+[Native client preparation](docs/development/CLIENT-BOOTSTRAP.md) включает отдельный state volume, strict-local import, amd64/i386 hardware EGL и private nested GLX. Steam UI/login, paid app4000 install, native game launch, client realm, соединение с сервером и capture **ещё не проверены**. Ручной [owner-login wizard](infra/runtime/client/owner-login.sh) предназначен для собственного graphical terminal; credentials вводятся только в Steam window. Он не запускался агентом и не заменяет дальнейший игровой smoke.
+
+Оба helper-модуля прошли независимые Standards/Spec и combined-tree review, **31 client + 22 SRCDS fixture tests**. [Сводка интеграции, исправленных guards и границ evidence](docs/development/2026-12-07-runtime-preparation-review.md). Control пока не запускает эти helpers из Task; следующий срез — [ручная server session](docs/development/NEXT-RUNTIME-SLICE.md). Полный M0 остаётся открыт.
+
 ## Целевая архитектура
 
 В полном цикле владелец открывает web IDE, создаёт Task и описывает задачу. Coordinator уточняет требования, делегирует код исполнителям, получает независимые verdicts и показывает готовый результат. После приёмки — local commit и настроенный push в GitHub/GitLab/Gitea или другой Git remote.
