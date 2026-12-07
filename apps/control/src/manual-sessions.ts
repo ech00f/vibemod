@@ -12,7 +12,7 @@ import {
 import type {
   ManualSession as Session, ManualSessionProfile as Profile, ManualSessionClaim as Claim,
   ManualSessionContainerIdentity as Identity, ManualSessionExecution as Execution,
-  ManualSessionStopReason as StopReason, CreateManualSessionResponse, ListOptions, Task,
+  ManualSessionStopReason as StopReason, CreateManualSessionResponse, ManualSessionEvidenceResponse, ListOptions, Task,
 } from '@vibemod/contracts';
 import { StoreError } from './store.js';
 
@@ -328,7 +328,7 @@ export class ManualSessions {
     const s = saved.session;
     return { projectId: s.project_id, taskId: s.task_id, targetId: s.target_id, instanceId: s.instance_generation };
   }
-  evidence(id: string, after = 0, limit: number = L.page) {
+  evidence(id: string, after = 0, limit: number = L.page): ManualSessionEvidenceResponse {
     id = parseUuid(id); sessionInteger(after, 'after', 0); sessionInteger(limit, 'limit', 1, L.page);
     const context = this.#context(this.#saved(id));
     return { events: this.#evidence.queryEvents({ projectId: context.projectId, taskId: context.taskId!, targetId: context.targetId, instanceId: context.instanceId, afterId: after, limit }) };

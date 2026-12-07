@@ -40,3 +40,7 @@ export interface EventsResponse { events: TaskEvent[] }
 export type TaskDetailResponse = TaskDetail;
 export * from './validation.js';
 export * from './manual-sessions.js';
+export type {
+  BridgeSource, BridgeKind, Json, BridgeContext, EvidenceNamespace, EvidenceAttribution,
+  BridgeActor, BridgeEvent, StoredEvent,
+} from './evidence.js';

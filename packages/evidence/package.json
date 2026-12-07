@@ -13,5 +13,6 @@
     "typecheck": "tsc -p tsconfig.test.json",
     "test": "node --import tsx --test test/*.test.ts"
   },
+  "dependencies": { "@vibemod/contracts": "workspace:*" },
   "devDependencies": { "@types/node": "26.6.11", "tsx": "4.23.15", "typescript": "5.9.3" }
 }

@@ -1,3 +1,9 @@
+import type { BridgeContext, BridgeEvent, EvidenceAttribution, EvidenceNamespace } from '@vibemod/contracts';
+export type {
+  BridgeSource, BridgeKind, Json, BridgeContext, EvidenceNamespace, EvidenceAttribution,
+  BridgeActor, BridgeEvent, StoredEvent,
+} from '@vibemod/contracts';
+
 export const BRIDGE_LIMITS = Object.freeze({
   batchBytes: 65_536,
   eventsPerBatch: 16,
@@ -16,50 +22,9 @@ export const DROP_REASONS = [
 ] as const;
 export type DropReason = typeof DROP_REASONS[number];
 export type DropCounters = Partial<Record<DropReason, number>>;
-export type BridgeSource = 'server.bridge' | 'server.OnLuaError'
-  | 'server.OnClientLuaError' | 'client_reported.net';
-export type BridgeKind = 'revision' | 'heartbeat' | 'marker_intent' | 'client_request'
-  | 'lua_error' | 'hello';
-export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-
-/** Addon declarations remain observations; these strings are not product identities. */
-export interface BridgeContext {
-  project_id?: string;
-  target_id?: string;
-  task_id?: string;
-  run_id?: string;
-  instance_generation?: string;
-  source_revision?: string;
-}
-export interface EvidenceNamespace {
-  projectId: string;
-  targetId: string;
-  instanceId: string;
-}
-export interface TrustedContext extends EvidenceNamespace {
-  taskId?: string;
-  runId?: string;
-  sourceSnapshotId?: string;
+export interface TrustedContext extends EvidenceNamespace, EvidenceAttribution {
   /** Explicit aliases/expected addon declarations, supplied by control, never by a batch. */
   expectedBridgeContext?: BridgeContext;
-}
-export interface BridgeActor {
-  steam_id64: string;
-  user_id: number;
-}
-export interface BridgeEvent extends BridgeContext {
-  schema_version: 1;
-  id: string;
-  bridge_session: string;
-  seq: number;
-  source: BridgeSource;
-  realm: 'server' | 'client';
-  kind: BridgeKind;
-  observed_at: number;
-  received_at: number;
-  bridge_revision: string;
-  actor?: BridgeActor;
-  payload: { [key: string]: Json };
 }
 export interface BridgeBatch {
   schema_version: 1;
@@ -84,7 +49,7 @@ export type EvidenceIssue =
 export interface IngestReceipt {
   receiptId: number;
   namespace: EvidenceNamespace;
-  attribution: { taskId?: string; runId?: string; sourceSnapshotId?: string };
+  attribution: EvidenceAttribution;
   bridgeSession: string;
   batchSeq: number;
   bodySha256: string;
@@ -115,15 +80,6 @@ export interface EvidenceQuery {
   /** Durable insertion cursor; timestamps and bridge sequences do not order different clocks. */
   afterId?: number;
   limit?: number;
-}
-export interface StoredEvent {
-  recordId: number;
-  receiptId: number;
-  namespace: EvidenceNamespace;
-  attribution: IngestReceipt['attribution'];
-  acceptedAt: number;
-  provenance: 'server_observation' | 'server_forwarded_client_error' | 'client_reported';
-  event: BridgeEvent;
 }
 export type EvidenceErrorCode = 'size' | 'json' | 'schema' | 'context' | 'conflict'
   | 'transaction' | 'database_version' | 'configuration';

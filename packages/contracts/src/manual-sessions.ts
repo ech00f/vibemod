@@ -31,6 +31,7 @@ export interface StopManualSessionInput { request_id: string; expected_version: 
 export interface ManualSessionProfilesResponse { profiles: ManualSessionProfile[] }
 export interface ManualSessionsResponse { sessions: ManualSession[] }
 export interface ManualSessionResponse { session: ManualSession }
+export interface ManualSessionEvidenceResponse { events: import('./evidence.js').StoredEvent[] }
 export interface CreateManualSessionResponse extends ManualSessionResponse { task: import('./index.js').Task }
 /** Private transport only. Control emits decimal strings; callers preserve tokens verbatim. */
 export interface ManualSessionClaim {

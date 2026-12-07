@@ -234,6 +234,10 @@ importers:
   packages/contracts: {}
 
   packages/evidence:
+    dependencies:
+      '@vibemod/contracts':
+        specifier: workspace:*
+        version: link:../contracts
     devDependencies:
       '@types/node':
         specifier: 26.6.11
