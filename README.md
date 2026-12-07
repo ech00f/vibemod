@@ -4,7 +4,9 @@
 
 Канонический repository: [ech00f/vibemod](https://github.com/ech00f/vibemod). План и ответы владельца: 6 декабря 2026 года. Агентная структура и разделение на Tasks берут за референс [ARTEX](https://github.com/BaaRai/ARTEX), с адаптацией под разработку GMod.
 
-**Реализован первый локальный срез Tasks.** Control хранит проекты, задачи, сообщения и события в SQLite; React UI работает с настоящим API и показывает read-only диагностику наблюдаемого host/container. Есть Docker/Compose для control + web и отдельный opt-in GLua diagnostic addon. Agent executor, intent engine, review/acceptance receipts и игровая интеграция ещё не реализованы. Игра и Steam в рамках этого среза не устанавливались и не запускались.
+**Реализованы первый локальный срез Tasks и отдельные runtime foundations.** Control хранит проекты, задачи, сообщения и события в SQLite; React UI работает с настоящим API и показывает read-only диагностику наблюдаемого host/container. Есть Docker/Compose для control + web и отдельный opt-in GLua diagnostic addon.
+
+`@vibemod/jobs` реализует durable очередь с leases, fencing tokens, cancellation и явным подтверждением освобождения ресурса. `@vibemod/evidence` проверяет bridge batches, сохраняет события и receipts с provenance в caller-owned WAL SQLite и читает bounded spool без удаления файлов. Пакеты проверены отдельно и вместе, но ещё не подключены к Tasks или игровому worker. Agent executor, intent engine, review/acceptance receipts и игровая интеграция ещё не реализованы; foundations не означают готовый runtime или успешную доставку source. [Точные проверки и image identity](docs/development/2026-12-07-foundations.md).
 
 ## Запуск первого среза
 
@@ -38,7 +40,7 @@ pnpm test:browser
 pnpm test:docker
 ```
 
-`test:smoke` проверяет собранный CLI, static assets, HTTP/CAS, pause/resume, перезапуск SQLite и настоящий runtime import на временных данных. `test:browser` дополнительно требует локальный Chromium (`CHROMIUM_PATH` переопределяет executable) и проверяет 101 проект/101 задачу, страницы, поиск, URL/reload и доступность runtime-кнопки на 390px. `test:docker` собирает image и проверяет production HTTP/диагностику/перезапуск в nonroot/read-only контейнере; ему нужен свободный loopback:4310. Smoke останавливают свои процессы и удаляют только собственные временные данные/labelled Docker resources; image/build cache остаются локально. Команды/ограничения GLua addon — в [GLua bridge](docs/development/GLUA-BRIDGE.md); engine smoke ещё не выполнен. Итоговые проверки с identity — в [integrated verification](docs/development/2026-12-06-integration.md).
+`test:smoke` проверяет собранный CLI, static assets, HTTP/CAS, pause/resume, перезапуск SQLite и настоящий runtime import на временных данных, затем совместимость jobs/evidence на одном WAL handle. `test:browser` дополнительно требует локальный Chromium (`CHROMIUM_PATH` переопределяет executable) и проверяет 101 проект/101 задачу, страницы, поиск, URL/reload и доступность runtime-кнопки на 390px. `test:docker` собирает image и проверяет production HTTP/диагностику/перезапуск в nonroot/read-only контейнере на временном loopback-порту; существующий listener 4310 не останавливается. `VIBEMOD_SMOKE_IMAGE` позволяет проверить уже собранный image. Smoke останавливают свои процессы и удаляют только собственные временные данные/labelled Docker resources; image/build cache остаются локально. Команды/ограничения GLua addon — в [GLua bridge](docs/development/GLUA-BRIDGE.md); игровой engine этим foundations-срезом не проверяется. Проверки первого UI — в [integrated verification](docs/development/2026-12-06-integration.md), новые **264** теста, minimum Node и production packaging — в [foundations evidence](docs/development/2026-12-07-foundations.md).
 
 ## Целевая архитектура
 
@@ -67,7 +69,12 @@ Linux GMod client и SRCDS запланированы на компьютере 
 | --- | --- |
 | Первый реализованный Tasks/control/UI/diagnostics interface | [Первый срез](docs/IMPLEMENTATION-01.md) |
 | Проверки интеграции, команды и границы evidence | [Integrated verification](docs/development/2026-12-06-integration.md) |
-| Независимые Standards/Spec reviews и подтверждение combined tree | [Ревью первого среза](docs/development/2026-12-06-review.md) |
+| Независимые Standards/Spec reviews и подтверждение первого combined tree | [Ревью первого среза](docs/development/2026-12-06-review.md) |
+| Durable jobs: interface, lease/resource-clear semantics и ограничения | [Durable jobs](docs/development/DURABLE-JOBS.md) |
+| Bridge ingestion: validation, provenance, receipts и preserve-only spool | [Evidence ingestion](docs/development/EVIDENCE-INGESTION.md) |
+| Foundations: 264 теста, exact minimum Node и новый production image | [Foundations evidence](docs/development/2026-12-07-foundations.md) |
+| Foundations: независимые оси review и границы публикации | [Foundations review](docs/development/2026-12-07-foundations-review.md) |
+| Следующий ещё не реализованный срез: ручная server session из Task | [Runtime session plan](docs/development/NEXT-RUNTIME-SLICE.md) |
 | Исходные ответы и обязательные требования | [Требования владельца](docs/REQUIREMENTS.md) |
 | Сценарии, аудитория и состав продукта | [Концепция](docs/PRODUCT.md) |
 | Разделение на Tasks, экраны и lifecycle | [Модель Tasks](docs/TASK-MODEL.md) |
